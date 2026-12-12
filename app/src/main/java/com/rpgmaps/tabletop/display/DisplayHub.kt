@@ -2,6 +2,7 @@ package com.rpgmaps.tabletop.display
 
 import android.util.Base64
 import android.util.Log
+import com.rpgmaps.tabletop.display.protocol.AnimateMessage
 import com.rpgmaps.tabletop.display.protocol.BlankMessage
 import com.rpgmaps.tabletop.display.protocol.DisplayMessage
 import com.rpgmaps.tabletop.display.protocol.DrawSetMessage
@@ -84,6 +85,9 @@ class DisplayHub(private val scope: CoroutineScope) {
     private var imageMime: String = "image/jpeg"
     private var imageRevision: Int = 0
 
+    /** The current map's `.mapfx` bundle, or null for a still map. */
+    private var effects: ByteArray? = null
+
     /**
      * Supplies the full fog mask on demand. Held as a callback rather than a
      * cached PNG because re-encoding the mask on every brush flush would cost
@@ -103,6 +107,7 @@ class DisplayHub(private val scope: CoroutineScope) {
     @Volatile private var grid: GridMessage = GridMessage(false, 0f, 0f, 0f)
     @Volatile private var blank: BlankMessage = BlankMessage(false)
     @Volatile private var rotation: RotationMessage = RotationMessage(0)
+    @Volatile private var animate: AnimateMessage = AnimateMessage(true)
 
     /** Latest requested viewport, published on a timer -- see [viewportPump]. */
     @Volatile private var pendingViewport: ViewportMessage? = null
@@ -174,6 +179,7 @@ class DisplayHub(private val scope: CoroutineScope) {
      * @param fogSnapshotProvider called on connect/resync to fetch the whole
      *        mask as PNG bytes.
      * @param drawingsProvider called on connect/resync to fetch every drawing.
+     * @param effects the map's `.mapfx` bundle, or null if it has none.
      */
     fun presentMap(
         announcement: MapAnnounced,
@@ -182,6 +188,7 @@ class DisplayHub(private val scope: CoroutineScope) {
         fogSeq: Long,
         fogSnapshotProvider: suspend () -> ByteArray?,
         drawingsProvider: suspend () -> List<Drawing>,
+        effects: ByteArray? = null,
     ) {
         scope.launch {
             lock.withLock {
@@ -189,6 +196,7 @@ class DisplayHub(private val scope: CoroutineScope) {
                 announced = announcement.copy(imageRevision = imageRevision)
                 imageBytes = image
                 imageMime = mime
+                this@DisplayHub.effects = effects
                 this@DisplayHub.fogSeq = fogSeq
                 fogSnapshot = fogSnapshotProvider
                 drawingsSnapshot = drawingsProvider
@@ -256,12 +264,19 @@ class DisplayHub(private val scope: CoroutineScope) {
         broadcast(spec)
     }
 
+    /** The Animate switch. Remembered and replayed like the curtain. */
+    fun setAnimate(spec: AnimateMessage) {
+        animate = spec
+        broadcast(spec)
+    }
+
     /** Clears the player view back to the idle screen. */
     fun clearMap() {
         scope.launch {
             lock.withLock {
                 announced = null
                 imageBytes = null
+                effects = null
                 fogSnapshot = null
                 drawingsSnapshot = null
                 pendingViewport = null
@@ -308,6 +323,8 @@ class DisplayHub(private val scope: CoroutineScope) {
         val gridSpec: GridMessage
         val blankSpec: BlankMessage
         val rotationSpec: RotationMessage
+        val animateSpec: AnimateMessage
+        val effectsBundle: ByteArray?
 
         lock.withLock {
             announcement = announced
@@ -320,6 +337,8 @@ class DisplayHub(private val scope: CoroutineScope) {
             gridSpec = grid
             blankSpec = blank
             rotationSpec = rotation
+            animateSpec = animate
+            effectsBundle = effects
         }
 
         try {
@@ -333,6 +352,8 @@ class DisplayHub(private val scope: CoroutineScope) {
             sink.send(rotationSpec)
             sink.send(announcement)
             sink.presentImage(revision, bytes, mime)
+            sink.send(animateSpec)
+            effectsBundle?.let { sink.presentEffects(revision, it) }
 
             val fogPng = snapshotProvider?.invoke()
             if (fogPng != null) {

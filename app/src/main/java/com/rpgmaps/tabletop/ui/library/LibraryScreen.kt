@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
@@ -96,6 +98,7 @@ fun LibraryScreen(
     val importProgress by viewModel.importProgress.collectAsState()
     val message by viewModel.message.collectAsState()
     val missingImages by viewModel.missingImages.collectAsState()
+    val animated by viewModel.animated.collectAsState()
 
     val snackbars = remember { SnackbarHostState() }
     var renaming by remember { mutableStateOf<MapEntity?>(null) }
@@ -133,6 +136,18 @@ fun LibraryScreen(
     fun chooseImageFor(map: MapEntity) {
         replacing = map
         replacePicker.launch(arrayOf("image/*"))
+    }
+
+    // Effects bundles are .mapfx files, which no picker knows a type for --
+    // Drive may call one JSON, octet-stream or nothing -- so offer every file
+    // and let the import check say if it is the wrong one.
+    var attaching by remember { mutableStateOf<MapEntity?>(null) }
+    val effectsPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val map = attaching
+        attaching = null
+        if (uri != null && map != null) viewModel.attachEffects(map, uri)
     }
 
     LaunchedEffect(message) {
@@ -224,6 +239,12 @@ fun LibraryScreen(
                         MapCard(
                             map = map,
                             missing = missing,
+                            animated = map.id in animated,
+                            onAddEffects = {
+                                attaching = map
+                                effectsPicker.launch(arrayOf("*/*"))
+                            },
+                            onRemoveEffects = { viewModel.removeEffects(map) },
                             // Opening a map with no image only shows an
                             // error, so go straight to fixing it instead.
                             onOpen = { if (missing) chooseImageFor(map) else onOpenMap(map.id) },
@@ -338,6 +359,9 @@ fun LibraryScreen(
 private fun MapCard(
     map: MapEntity,
     missing: Boolean,
+    animated: Boolean,
+    onAddEffects: () -> Unit,
+    onRemoveEffects: () -> Unit,
     onOpen: () -> Unit,
     onChooseImage: () -> Unit,
     onRename: () -> Unit,
@@ -376,7 +400,8 @@ private fun MapCard(
                     )
                     Text(
                         "${map.imageW} x ${map.imageH}" +
-                            if (map.pxPerSquare > 0f) "  ·  calibrated" else "",
+                            (if (map.pxPerSquare > 0f) "  ·  calibrated" else "") +
+                            (if (animated) "  ·  animated" else ""),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -391,6 +416,18 @@ private fun MapCard(
                             leadingIcon = { Icon(Icons.Default.Image, null) },
                             onClick = { menuOpen = false; onChooseImage() },
                         )
+                        DropdownMenuItem(
+                            text = { Text(if (animated) "Replace animation" else "Add animation") },
+                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                            onClick = { menuOpen = false; onAddEffects() },
+                        )
+                        if (animated) {
+                            DropdownMenuItem(
+                                text = { Text("Remove animation") },
+                                leadingIcon = { Icon(Icons.Default.Block, null) },
+                                onClick = { menuOpen = false; onRemoveEffects() },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Rename") },
                             leadingIcon = { Icon(Icons.Default.Edit, null) },

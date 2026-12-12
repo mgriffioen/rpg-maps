@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.rpgmaps.tabletop.RpgMapsApplication
 import com.rpgmaps.tabletop.data.FolderTree
 import com.rpgmaps.tabletop.data.LibrarySort
+import com.rpgmaps.tabletop.data.MapEffects
 import com.rpgmaps.tabletop.data.db.FolderEntity
 import com.rpgmaps.tabletop.data.db.MapEntity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +72,11 @@ class LibraryViewModel(private val app: RpgMapsApplication) : ViewModel() {
      */
     val missingImages: StateFlow<Set<String>> = combine(maps, filesChanged) { list, _ -> list }
         .mapLatest { list -> app.repository.missingImages(list.map { it.id }) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    /** Maps with an effects bundle attached, for the card label and menu. */
+    val animated: StateFlow<Set<String>> = combine(maps, filesChanged) { list, _ -> list }
+        .mapLatest { list -> app.repository.withEffects(list.map { it.id }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     private val _importProgress = MutableStateFlow<ImportProgress?>(null)
@@ -136,6 +142,32 @@ class LibraryViewModel(private val app: RpgMapsApplication) : ViewModel() {
 
     fun rename(id: String, name: String) {
         viewModelScope.launch { app.repository.rename(id, name) }
+    }
+
+    /** Attaches a picked `.mapfx` file to [map], replacing any effects it had. */
+    fun attachEffects(map: MapEntity, uri: Uri) {
+        viewModelScope.launch {
+            _message.value = try {
+                when (val check = app.repository.attachEffects(map.id, uri)) {
+                    is MapEffects.Check.Ok -> "Animation added to ${map.name}"
+                    is MapEffects.Check.Problem -> check.message
+                }
+            } catch (e: Exception) {
+                "Could not read that file."
+            } catch (e: OutOfMemoryError) {
+                "Ran out of memory reading that file."
+            } finally {
+                filesChanged.value++
+            }
+        }
+    }
+
+    fun removeEffects(map: MapEntity) {
+        viewModelScope.launch {
+            app.repository.removeEffects(map.id)
+            filesChanged.value++
+            _message.value = "Animation removed from ${map.name}"
+        }
     }
 
     fun delete(map: MapEntity) {

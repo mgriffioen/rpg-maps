@@ -126,6 +126,25 @@ the most important thing in the display layer: mid-session a Chromecast *will*
 drop, and recovering without the DM noticing is the difference between a usable
 app and a toy.
 
+## Effects are drawn by the receiver, under the fog
+
+Animated maps (see [ANIMATION.md](ANIMATION.md)) follow the one big idea: the
+tablet sends a description, a `.mapfx` bundle, and the receiver draws it. The
+alternative, a video in place of the map image, was rejected for three reasons.
+It would recompress the art, so the TV would lose quality. Fog, grid and
+calibration would need a moving image to line up with. And a Fire TV stick
+would be decoding video into a canvas every frame.
+
+Effects are drawn in map pixels straight after the map and before the grid
+and fog, so every transform and the fog apply to them unchanged. They sit
+inside a `try` that turns them off on any error. The fog is drawn after them,
+and a throw there would show the players the whole map.
+
+The bundle travels like the image: a URL on the local network, text slices
+over Cast after the image transfer finishes. It is tied to the image revision,
+so a map switch drops it. The tablet never draws effects and only checks a
+bundle's shape on import.
+
 ## Pings are the one message that is not state
 
 Everything else the hub sends is recorded and replayed to a receiver that

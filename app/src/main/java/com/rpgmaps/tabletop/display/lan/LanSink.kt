@@ -6,6 +6,7 @@ import com.rpgmaps.tabletop.display.DisplaySink
 import com.rpgmaps.tabletop.display.SinkStatus
 import com.rpgmaps.tabletop.display.protocol.DisplayJson
 import com.rpgmaps.tabletop.display.protocol.DisplayMessage
+import com.rpgmaps.tabletop.display.protocol.EffectsUrl
 import com.rpgmaps.tabletop.display.protocol.ImageUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +151,12 @@ class LanSink(
         // Relative so the receiver resolves it against whatever address it used
         // to reach us -- which may not be the one we would have guessed.
         send(ImageUrl(revision, "/image?rev=$revision"))
+    }
+
+    override fun presentEffects(revision: Int, bundle: ByteArray) {
+        val server = server ?: return
+        server.setEffects(revision, bundle)
+        send(EffectsUrl(revision, "/effects?rev=$revision"))
     }
 
     private fun onClientCountChanged(count: Int) {

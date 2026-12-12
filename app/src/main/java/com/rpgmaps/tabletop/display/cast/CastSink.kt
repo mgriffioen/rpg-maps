@@ -13,6 +13,7 @@ import com.rpgmaps.tabletop.display.SinkStatus
 import com.rpgmaps.tabletop.display.protocol.CAST_NAMESPACE
 import com.rpgmaps.tabletop.display.protocol.DisplayJson
 import com.rpgmaps.tabletop.display.protocol.DisplayMessage
+import com.rpgmaps.tabletop.display.protocol.EffectsChunk
 import com.rpgmaps.tabletop.display.protocol.ImageChunk
 import com.rpgmaps.tabletop.display.protocol.ReceiverHello
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +74,12 @@ class CastSink(
 
     /** Re-sent automatically when a dropped session comes back. */
     private var lastImage: Triple<Int, ByteArray, String>? = null
+
+    /** The current map's effects bundle and its image revision, if it has one. */
+    private var lastEffects: Pair<Int, ByteArray>? = null
+
+    /** Sends [lastEffects] once the image transfer it belongs to has finished. */
+    private var effectsJob: Job? = null
 
     private val messageCallback = Cast.MessageReceivedCallback { _: CastDevice, _: String, message: String ->
         onReceiverMessage(message)
@@ -169,7 +176,13 @@ class CastSink(
 
     override fun presentImage(revision: Int, bytes: ByteArray, mime: String) {
         lastImage = Triple(revision, bytes, mime)
+        if (lastEffects?.first != revision) lastEffects = null
         startTransfer(revision, bytes, mime)
+    }
+
+    override fun presentEffects(revision: Int, bundle: ByteArray) {
+        lastEffects = revision to bundle
+        startEffectsTransfer(revision, bundle)
     }
 
     // --- session plumbing -------------------------------------------------
@@ -195,11 +208,14 @@ class CastSink(
         // DisplayHub replays the full state on the connected edge, but the
         // image is ours to re-send since it does not live in the message log.
         lastImage?.let { (revision, bytes, mime) -> startTransfer(revision, bytes, mime) }
+        lastEffects?.let { (revision, bundle) -> startEffectsTransfer(revision, bundle) }
     }
 
     private fun unbind(detail: String) {
         transferJob?.cancel()
         transferJob = null
+        effectsJob?.cancel()
+        effectsJob = null
         writerJob?.cancel()
         writerJob = null
         runCatching { session?.removeMessageReceivedCallbacks(CAST_NAMESPACE) }
@@ -228,6 +244,7 @@ class CastSink(
 
     private fun startTransfer(revision: Int, bytes: ByteArray, mime: String) {
         transferJob?.cancel()
+        effectsJob?.cancel()
         val session = session ?: return
 
         transferJob = scope.launch {
@@ -273,6 +290,46 @@ class CastSink(
         }
     }
 
+    /**
+     * Sends the effects bundle in slices after the image, which matters more:
+     * the players can use a still map, not effects with no map under them.
+     * Waits for the image transfer started just before rather than racing it.
+     */
+    private fun startEffectsTransfer(revision: Int, bundle: ByteArray) {
+        effectsJob?.cancel()
+        val session = session ?: return
+        val imageTransfer = transferJob
+
+        effectsJob = scope.launch {
+            imageTransfer?.join()
+            val text = bundle.toString(Charsets.UTF_8)
+            val total = (text.length + EFFECTS_CHUNK_CHARS - 1) / EFFECTS_CHUNK_CHARS
+            for (index in 0 until total) {
+                val start = index * EFFECTS_CHUNK_CHARS
+                val chunk = EffectsChunk(
+                    imageRevision = revision,
+                    index = index,
+                    count = total,
+                    data = text.substring(start, minOf(start + EFFECTS_CHUNK_CHARS, text.length)),
+                )
+                val json = DisplayJson.encodeToString(DisplayMessage.serializer(), chunk)
+                var sent = false
+                for (attempt in 0 until CHUNK_RETRIES) {
+                    if (sendRaw(session, json)) {
+                        sent = true
+                        break
+                    }
+                    delay(RETRY_DELAY_MS)
+                }
+                if (!sent) {
+                    // The map itself is already there; just do without effects.
+                    Log.w(TAG, "effects transfer stalled at chunk $index/$total")
+                    return@launch
+                }
+            }
+        }
+    }
+
     /** Suspends until the Cast framework acknowledges the message. */
     private suspend fun sendRaw(session: CastSession, json: String): Boolean =
         suspendCancellableCoroutine { continuation ->
@@ -297,6 +354,12 @@ class CastSink(
          * on receivers that are stricter than the documentation.
          */
         private const val CHUNK_CHARS = 48 * 1024
+
+        /**
+         * Smaller than [CHUNK_CHARS]: bundle text is JSON, and every quote in
+         * it doubles when it is escaped into the message envelope.
+         */
+        private const val EFFECTS_CHUNK_CHARS = 40 * 1024
 
         private const val CHUNK_RETRIES = 3
         private const val RETRY_DELAY_MS = 250L

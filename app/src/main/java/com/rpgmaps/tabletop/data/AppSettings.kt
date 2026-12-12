@@ -3,6 +3,7 @@ package com.rpgmaps.tabletop.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -46,6 +47,12 @@ class AppSettings(private val context: Context) {
         val drawWidth: Float = DEFAULT_DRAW_WIDTH,
         /** Order of maps and folders in the library. */
         val librarySort: LibrarySort = LibrarySort.DEFAULT,
+        /**
+         * Whether a map's effects (fire, smoke, bobbing lily pads...) play on
+         * the TV. Global, like rotation: it is about the TV that runs them,
+         * and a slow TV stick is slow for every map.
+         */
+        val animateMaps: Boolean = true,
     )
 
     val flow: Flow<Snapshot> = context.settingsStore.data.map { p ->
@@ -61,6 +68,7 @@ class AppSettings(private val context: Context) {
             drawColor = p[KEY_DRAW_COLOR] ?: DEFAULT_DRAW_COLOR,
             drawWidth = p[KEY_DRAW_WIDTH] ?: DEFAULT_DRAW_WIDTH,
             librarySort = LibrarySort.fromKey(p[KEY_LIBRARY_SORT]),
+            animateMaps = p[KEY_ANIMATE_MAPS] ?: true,
         )
     }
 
@@ -76,6 +84,7 @@ class AppSettings(private val context: Context) {
     suspend fun setDrawWidth(value: Float) = put(KEY_DRAW_WIDTH, value)
     // Stored by name, so reordering the enum cannot change anyone's choice.
     suspend fun setLibrarySort(value: LibrarySort) = put(KEY_LIBRARY_SORT, value.name)
+    suspend fun setAnimateMaps(value: Boolean) = put(KEY_ANIMATE_MAPS, value)
 
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         context.settingsStore.edit { it[key] = value }
@@ -100,5 +109,6 @@ class AppSettings(private val context: Context) {
         private val KEY_DRAW_COLOR = stringPreferencesKey("draw_color")
         private val KEY_DRAW_WIDTH = floatPreferencesKey("draw_width")
         private val KEY_LIBRARY_SORT = stringPreferencesKey("library_sort")
+        private val KEY_ANIMATE_MAPS = booleanPreferencesKey("animate_maps")
     }
 }

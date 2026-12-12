@@ -15,6 +15,7 @@ import java.io.File
  * files/maps/<id>/thumb.jpg    library grid thumbnail
  * files/maps/<id>/fog.png      fog mask, black = hidden
  * files/maps/<id>/drawings.json  lines, shapes and arrows drawn on the map
+ * files/maps/<id>/effects.mapfx  animation for the player view, if attached
  * ```
  */
 class MapFiles(context: Context, val id: String) {
@@ -26,6 +27,7 @@ class MapFiles(context: Context, val id: String) {
     val thumb: File get() = File(dir, "thumb.jpg")
     val fog: File get() = File(dir, "fog.png")
     val drawings: File get() = File(dir, "drawings.json")
+    val effects: File get() = File(dir, "effects.mapfx")
 
     fun ensureDir(): File = dir.apply { mkdirs() }
 

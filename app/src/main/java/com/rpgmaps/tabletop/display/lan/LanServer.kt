@@ -21,6 +21,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * ```
  * GET /              the receiver page (assets/receiver/index.html)
  * GET /image?rev=N   the current map render as JPEG
+ * GET /effects?rev=N the current map's effects bundle (.mapfx JSON), if any
  * GET /health        plain-text OK, handy when a TV browser shows nothing
  * (websocket upgrade on any path)  the live state channel
  * ```
@@ -46,12 +47,22 @@ class LanServer(
     @Volatile
     private var imageRevision: Int = 0
 
+    /** The effects bundle and the image revision it belongs to, or null. */
+    @Volatile
+    private var effects: Pair<Int, ByteArray>? = null
+
     val clientCount: Int get() = clients.size
 
     fun setImage(revision: Int, bytes: ByteArray, mime: String) {
         image = bytes
         imageMime = mime
         imageRevision = revision
+        // A new image means a new map: its effects, if any, follow separately.
+        if (effects?.first != revision) effects = null
+    }
+
+    fun setEffects(revision: Int, bundle: ByteArray) {
+        effects = revision to bundle
     }
 
     /** Sends one JSON message to every connected player view. */
@@ -84,6 +95,7 @@ class LanServer(
     override fun serveHttp(session: IHTTPSession): Response = when (session.uri) {
         "/", "/index.html" -> serveReceiverPage()
         "/image" -> serveImage()
+        "/effects" -> serveEffects()
         "/health" -> newFixedLengthResponse(Response.Status.OK, "text/plain", "OK")
         else -> newFixedLengthResponse(
             Response.Status.NOT_FOUND,
@@ -127,6 +139,25 @@ class LanServer(
             // Revision is in the query string, so a hit is always the right image.
             addHeader("Cache-Control", "public, max-age=86400, immutable")
             addHeader("X-Map-Revision", imageRevision.toString())
+        }
+    }
+
+    private fun serveEffects(): Response {
+        val (revision, bytes) = effects ?: return newFixedLengthResponse(
+            Response.Status.NOT_FOUND,
+            "text/plain",
+            "This map has no effects.",
+        )
+        return newFixedLengthResponse(
+            Response.Status.OK,
+            "application/json; charset=utf-8",
+            ByteArrayInputStream(bytes),
+            bytes.size.toLong(),
+        ).apply {
+            // Not cached: revisions restart at 1 whenever the app does, so the
+            // same address can mean a different map in the next session.
+            addHeader("Cache-Control", "no-store")
+            addHeader("X-Map-Revision", revision.toString())
         }
     }
 

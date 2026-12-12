@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RPG Maps - effects preview</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px/1.3 system-ui, sans-serif; overflow: hidden; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  #bar { position: fixed; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+         max-width: calc(100% - 20px); background: rgba(0,0,0,.65); padding: 6px 8px; border-radius: 10px; }
+  #bar button, #bar label { font: inherit; color: #eee; background: #222; border: 1px solid #555; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  #bar button[aria-pressed="true"] { background: #2d5b3a; border-color: #6c6; }
+  #bar input[type=file] { display: none; }
+  #msg { opacity: .8; }
+  #hit { position: fixed; inset: 0; }
+</style>
+</head>
+<body>
+<!--
+  Runs the real player view (receiver/index.html, in ?mode=preview) and drives
+  it through window.__rpgmaps.handle with the same messages the tablet sends,
+  so what you see here is what the TV will draw.
+
+  Pick a map image and its .mapfx bundle with the buttons, or pass them in the
+  address: preview.html?map=local/map.png&fx=local/map.mapfx (relative to this
+  page; tools/mapfx/local/ is ignored by git). A bundle from ?fx= is fetched by
+  the page itself, like the local-network route; a picked file is handed over
+  in slices, like the Cast route.
+-->
+<iframe id="view" src="../../receiver/index.html?mode=preview"></iframe>
+<div id="hit"></div>
+<div id="bar">
+  <label>Map image<input type="file" id="mapFile" accept="image/*"></label>
+  <label>Effects<input type="file" id="fxFile" accept=".mapfx,application/json"></label>
+  <button id="anim" aria-pressed="true" title="A">Animate</button>
+  <button id="fog" aria-pressed="false" title="F: hide the map, then click to reveal">Fog test</button>
+  <button id="rot" title="R: quarter turn">Rotate</button>
+  <button id="zin" title="+">Zoom in</button>
+  <button id="zout" title="-">Zoom out</button>
+  <button id="fit" title="0">Fit</button>
+  <span id="msg">Pick a map image and its effects.</span>
+</div>
+<script>
+'use strict';
+var frame = document.getElementById('view'), msgEl = document.getElementById('msg');
+var rev = 0, map = null, view = null, rot = 0, fogSeq = 0, animate = true, fogTest = false;
+var pendingFx = null;
+
+function send(m) { frame.contentWindow.__rpgmaps.handle(m); }
+function say(t) { msgEl.textContent = t; }
+function setView() { send({t: 'view', cx: view.cx, cy: view.cy, halfH: view.halfH}); }
+function fit() { view = {cx: map.w / 2, cy: map.h / 2, halfH: map.h / 2}; setView(); }
+
+function showMap(url, name) {
+  var img = new Image();
+  img.onload = function () {
+    rev++;
+    map = {w: img.naturalWidth, h: img.naturalHeight, url: url};
+    send({t: 'rot', quarters: rot});
+    send({t: 'map', mapId: 'preview', name: name, imageW: map.w, imageH: map.h, fogW: map.w, fogH: map.h, imageRevision: rev});
+    // Absolute: the page in the frame lives in another folder.
+    send({t: 'imgurl', imageRevision: rev, url: new URL(url, location.href).href});
+    send({t: 'fogfill', seq: ++fogSeq, fogged: fogTest});
+    send({t: 'anim', on: animate});
+    fit();
+    say(name + ' — ' + map.w + ' × ' + map.h);
+    if (pendingFx) pendingFx();
+  };
+  img.src = url;
+}
+
+// Over Cast the bundle comes in slices; do the same so that path is exercised.
+function sendFxText(text, label) {
+  var size = 48 * 1024, count = Math.ceil(text.length / size);
+  for (var i = 0; i < count; i++) {
+    send({t: 'fx', imageRevision: rev, index: i, count: count, data: text.slice(i * size, (i + 1) * size)});
+  }
+  say(label + ' — ' + count + ' slice' + (count > 1 ? 's' : ''));
+}
+
+function whenMap(fn) { if (map) fn(); else pendingFx = function () { pendingFx = null; fn(); }; }
+
+function start() {
+  var q = new URLSearchParams(location.search);
+  if (q.get('map')) showMap(q.get('map'), q.get('map').split('/').pop());
+  if (q.get('fx')) whenMap(function () {
+    // Same message the local-network route sends: the page fetches it itself.
+    send({t: 'fxurl', imageRevision: rev, url: new URL(q.get('fx'), location.href).href});
+  });
+}
+frame.addEventListener('load', start);
+
+document.getElementById('mapFile').onchange = function (e) {
+  var f = e.target.files[0]; if (f) showMap(URL.createObjectURL(f), f.name);
+};
+document.getElementById('fxFile').onchange = function (e) {
+  var f = e.target.files[0]; if (!f) return;
+  f.text().then(function (text) { whenMap(function () { sendFxText(text, f.name); }); });
+};
+
+function press(id, on) { document.getElementById(id).setAttribute('aria-pressed', on); }
+document.getElementById('anim').onclick = function () { animate = !animate; press('anim', animate); send({t: 'anim', on: animate}); };
+document.getElementById('fog').onclick = function () {
+  fogTest = !fogTest; press('fog', fogTest);
+  if (map) send({t: 'fogfill', seq: ++fogSeq, fogged: fogTest});
+};
+document.getElementById('rot').onclick = function () { rot = (rot + 1) % 4; send({t: 'rot', quarters: rot}); };
+document.getElementById('zin').onclick = function () { if (map) { view.halfH /= 1.5; setView(); } };
+document.getElementById('zout').onclick = function () { if (map) { view.halfH *= 1.5; setView(); } };
+document.getElementById('fit').onclick = function () { if (map) fit(); };
+
+// Click: with the fog test on, reveal a soft circle there; otherwise centre the view there.
+document.getElementById('hit').addEventListener('click', function (e) {
+  if (!map) return;
+  var st = frame.contentWindow.__rpgmaps.state, v = st.view; if (!v) return;
+  var W = frame.clientWidth, H = frame.clientHeight, q = st.rot & 3;
+  var dx = e.clientX - W / 2, dy = e.clientY - H / 2;
+  // Undo the page's rotation, then its scale.
+  for (var i = 0; i < q; i++) { var t = dx; dx = dy; dy = -t; }
+  var scale = ((q % 2 === 0) ? H : W) / (2 * v.halfH);
+  var x = v.cx + dx / scale, y = v.cy + dy / scale;
+  if (fogTest) {
+    send({t: 'fog', seq: ++fogSeq, ops: [{reveal: true, radius: v.halfH * 0.25, softness: 0.5, pts: [x, y], shape: 'brush'}]});
+  } else {
+    view.cx = x; view.cy = y; setView();
+  }
+});
+
+addEventListener('keydown', function (e) {
+  var k = e.key.toLowerCase(), b = {a: 'anim', f: 'fog', r: 'rot', '+': 'zin', '=': 'zin', '-': 'zout', '0': 'fit'}[k];
+  if (b) document.getElementById(b).click();
+});
+</script>
+</body>
+</html>

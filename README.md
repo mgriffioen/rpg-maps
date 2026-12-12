@@ -45,6 +45,10 @@ middle of the table as the battle map.
   live onto the players' screen over the fog. An eraser removes a whole line
   or shape with one swipe; undo and redo cover drawings and fog together.
   Drawings are saved per map.
+- **Animated maps.** Attach a `.mapfx` effects file to a map and its
+  campfire flickers, smoke drifts and lily pads bob on the TV, under the fog
+  like the rest of the map. The image itself is untouched; an *Animated /
+  Still* chip turns it off for a slow TV. See [docs/ANIMATION.md](docs/ANIMATION.md).
 - **Curtain.** Hide the TV during a break without losing any state.
 - **Keeps running when you switch apps.** Look up a rule, roll dice, answer a
   message — the players' screen stays live. A notification shows the address

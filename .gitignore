@@ -13,3 +13,6 @@ local.properties
 /app/build/
 /app/release/
 /tv/build/
+
+# Map files and bundles used to try out tools/mapfx/preview.html
+/tools/mapfx/local/

@@ -79,6 +79,44 @@ data class ImageChunk(
     val data: String,
 ) : DisplayMessage
 
+/**
+ * The map's effects bundle (`.mapfx`, see docs/ANIMATION.md) is fetchable over
+ * HTTP. The local-network counterpart of [EffectsChunk]; only sent for a map
+ * that has effects, always after its image.
+ */
+@Serializable
+@SerialName("fxurl")
+data class EffectsUrl(
+    val imageRevision: Int,
+    val url: String,
+) : DisplayMessage
+
+/**
+ * One slice of the effects bundle's text, for Cast, which cannot fetch. Like
+ * [ImageChunk] but plain text rather than base64: the bundle is JSON already.
+ *
+ * A tag of its own rather than a flag on [ImageChunk], so a receiver that
+ * predates effects ignores these instead of mistaking them for the map.
+ */
+@Serializable
+@SerialName("fx")
+data class EffectsChunk(
+    val imageRevision: Int,
+    val index: Int,
+    val count: Int,
+    val data: String,
+) : DisplayMessage
+
+/**
+ * The DM's Animate switch: whether the receiver draws the map's effects. The
+ * bundle stays loaded either way, so turning it back on is instant.
+ */
+@Serializable
+@SerialName("anim")
+data class AnimateMessage(
+    val on: Boolean,
+) : DisplayMessage
+
 /** Centre and vertical half-extent of the visible region, in map pixels. */
 @Serializable
 @SerialName("view")
