@@ -41,7 +41,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -465,7 +467,8 @@ class MapViewModel(
             mapRotationQuarters = settings.mapRotationQuarters
             animating = settings.animateMaps
             savedView = app.repository.readView(mapId)
-            view = savedView?.let { restoredView(entity, it) } ?: fitViewFor(entity, dmAspect())
+            fitToTv = settings.fitToTv
+            view = savedView?.let { restoredView(entity, it) } ?: defaultView(entity)
 
             app.repository.markOpened(mapId)
             present(entity)
@@ -525,7 +528,7 @@ class MapViewModel(
         canvasW = width
         canvasH = height
         if (first) map.value?.let { entity ->
-            view = savedView?.let { restoredView(entity, it) } ?: fitViewFor(entity, dmAspect())
+            view = savedView?.let { restoredView(entity, it) } ?: defaultView(entity)
         }
     }
 
@@ -544,17 +547,37 @@ class MapViewModel(
     var receiverAspect by mutableStateOf<Float?>(null)
         private set
 
+    /** The "Fit map to screen" setting, kept current while the map is open. */
+    private var fitToTv = false
+
+    /** Whether the DM has moved the map since it opened; an untouched fit is not saved. */
+    private var viewTouched = false
+
     // Declared after the property it writes: viewModelScope starts this on
     // Main.immediate, so it runs during construction, and a StateFlow emits
     // at once on collect.
     init {
         viewModelScope.launch {
             displayStatuses.collect { list ->
-                receiverAspect = list.firstOrNull { it.receiverW > 0 && it.receiverH > 0 }
+                val aspect = list.firstOrNull { it.receiverW > 0 && it.receiverH > 0 }
                     ?.let { it.receiverW.toFloat() / it.receiverH.toFloat() }
+                val changed = aspect != receiverAspect
+                receiverAspect = aspect
+                // The TV's real shape can arrive after the map opened fitted to a
+                // guessed 16:9. Re-fit then, unless the DM has framed it already.
+                if (changed && aspect != null && fitToTv && savedView == null && !viewTouched && !_loading.value) {
+                    map.value?.let { entity ->
+                        view = defaultView(entity)
+                        if (!tvFrozen) pushViewport()
+                    }
+                }
             }
         }
+        viewModelScope.launch {
+            app.settings.flow.map { it.fitToTv }.distinctUntilChanged().collect { fitToTv = it }
+        }
     }
+
 
     /**
      * The TV's aspect as the map sees it: how many map pixels it shows across
@@ -643,6 +666,7 @@ class MapViewModel(
             halfH = clampHalfH(next.halfH),
         )
         if (!tvFrozen) pushViewport()
+        viewTouched = true
         scheduleViewSave()
     }
 
@@ -680,8 +704,19 @@ class MapViewModel(
 
     fun fitToScreen() {
         val entity = map.value ?: return
-        applyView(fitViewFor(entity, dmAspect()))
+        applyView(defaultView(entity))
     }
+
+    /**
+     * How a map is framed when it has no saved framing, and by "Fit map to
+     * screen": to the TV's box when that setting is on, else to this canvas.
+     */
+    private fun defaultView(entity: MapEntity): ViewState =
+        if (fitToTv) {
+            ViewState(entity.imageW / 2f, entity.imageH / 2f, TvFit.halfH(entity.imageW, entity.imageH, tvAspectOnMap))
+        } else {
+            fitViewFor(entity, dmAspect())
+        }
 
     private fun fitViewFor(entity: MapEntity, aspect: Float): ViewState {
         val safeAspect = if (aspect.isFinite() && aspect > 0f) aspect else 16f / 9f
@@ -1206,7 +1241,7 @@ class MapViewModel(
         drawFlushJob?.cancel()
         drawingsSaveJob?.cancel()
         viewSaveJob?.cancel()
-        if (!_loading.value && map.value != null) {
+        if (viewTouched && !_loading.value && map.value != null) {
             val v = view
             app.appScope.launch { app.repository.writeView(mapId, SavedView(v.cx, v.cy, v.halfH)) }
         }
