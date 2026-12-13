@@ -356,6 +356,10 @@ class DisplayHub(private val scope: CoroutineScope) {
             effectsBundle?.let { sink.presentEffects(revision, it) }
 
             val fogPng = snapshotProvider?.invoke()
+            // The fog encode can take a moment. If the DM switched maps
+            // meanwhile, the newer map's own push follows; this one's fog and
+            // drawings would only land on top of it.
+            if (isStale(revision)) return
             if (fogPng != null) {
                 sink.send(FogResetMessage(seq, Base64.encodeToString(fogPng, Base64.NO_WRAP)))
             } else {
@@ -364,7 +368,9 @@ class DisplayHub(private val scope: CoroutineScope) {
 
             // Always sent, even when empty: it is also what clears the
             // previous map's drawings off a receiver that stayed connected.
-            sink.send(DrawSetMessage(drawingsProvider?.invoke() ?: emptyList()))
+            val drawings = drawingsProvider?.invoke() ?: emptyList()
+            if (isStale(revision)) return
+            sink.send(DrawSetMessage(drawings))
 
             sentViewport?.let { sink.send(it) } ?: pendingViewport?.let { sink.send(it) }
             sink.send(gridSpec)
@@ -373,6 +379,8 @@ class DisplayHub(private val scope: CoroutineScope) {
             Log.w(TAG, "full-state push to ${sink.id} failed", e)
         }
     }
+
+    private suspend fun isStale(revision: Int): Boolean = lock.withLock { imageRevision != revision }
 
     fun shutdown() {
         viewportPump.cancel()

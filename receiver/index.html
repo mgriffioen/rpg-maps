@@ -1118,6 +1118,9 @@ function acceptChunk(msg) {
 function loadImage(src, revision) {
   var img = new Image();
   img.onload = function () {
+    // A slow download for a map the DM has already moved on from must not
+    // replace the newer map's image when it finally lands.
+    if (state.map && state.map.imageRevision !== revision) return;
     state.image = img;
     state.imageRevision = revision;
     idleEl.classList.add('hidden');

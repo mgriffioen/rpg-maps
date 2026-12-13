@@ -145,12 +145,19 @@ class LanSink(
         }
     }
 
+    /**
+     * Different every time the app starts, and part of the image address, so
+     * a TV's cached image from an earlier session can never be taken for this
+     * session's map of the same revision number.
+     */
+    private val launchKey = java.lang.Long.toString(System.currentTimeMillis(), 36)
+
     override fun presentImage(revision: Int, bytes: ByteArray, mime: String) {
         val server = server ?: return
         server.setImage(revision, bytes, mime)
         // Relative so the receiver resolves it against whatever address it used
         // to reach us -- which may not be the one we would have guessed.
-        send(ImageUrl(revision, "/image?rev=$revision"))
+        send(ImageUrl(revision, "/image?rev=$revision&s=$launchKey"))
     }
 
     override fun presentEffects(revision: Int, bundle: ByteArray) {

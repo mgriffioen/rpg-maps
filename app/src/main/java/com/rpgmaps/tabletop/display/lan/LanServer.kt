@@ -94,7 +94,7 @@ class LanServer(
 
     override fun serveHttp(session: IHTTPSession): Response = when (session.uri) {
         "/", "/index.html" -> serveReceiverPage()
-        "/image" -> serveImage()
+        "/image" -> serveImage(session.parameters["rev"]?.firstOrNull())
         "/effects" -> serveEffects()
         "/health" -> newFixedLengthResponse(Response.Status.OK, "text/plain", "OK")
         else -> newFixedLengthResponse(
@@ -124,19 +124,28 @@ class LanServer(
         )
     }
 
-    private fun serveImage(): Response {
-        val bytes = image ?: return newFixedLengthResponse(
-            Response.Status.NOT_FOUND,
-            "text/plain",
-            "No map is being displayed.",
-        )
+    private fun serveImage(requestedRev: String?): Response {
+        val bytes = image
+        // A request for an older map's image must not be answered with the
+        // current one: the reply is cached under the older address.
+        if (bytes == null || (requestedRev != null && requestedRev != imageRevision.toString())) {
+            return newFixedLengthResponse(
+                Response.Status.NOT_FOUND,
+                "text/plain",
+                "That map is no longer being displayed.",
+            ).apply { addHeader("Cache-Control", "no-store") }
+        }
         return newFixedLengthResponse(
             Response.Status.OK,
             imageMime,
             ByteArrayInputStream(bytes),
             bytes.size.toLong(),
         ).apply {
-            // Revision is in the query string, so a hit is always the right image.
+            // Cached, so a reconnect does not download the map again. Safe only
+            // because the address also carries LanSink's per-launch key:
+            // revisions restart at 1 whenever the app does, and with the
+            // revision alone the TV once showed last session's map 1 for
+            // this session's.
             addHeader("Cache-Control", "public, max-age=86400, immutable")
             addHeader("X-Map-Revision", imageRevision.toString())
         }
