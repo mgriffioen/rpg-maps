@@ -602,6 +602,62 @@ var MapFx = (function () {
     };
   }
 
+  // Banks of mist or steam drifting through an area: big soft clouds that
+  // swell into view, wander with the wind and thin away, then gather again
+  // somewhere else. `area` [x, y, w, h] is where they form; they may drift
+  // past its edges as they fade.
+  function mist(o) {
+    o = opts(o, {area: [0, 0, 400, 300], count: 8, size0: 120, size1: 220, alpha: 0.16, life: 14,
+      drift: [8, -2], wander: 10, color: null});
+    var key = 'mist' + o.area.join(','), rnd = mulberry32(hash(key)), noise = makeNoise(hash(key + 'w'));
+    var sprites = [puff(128, 11), puff(128, 12), puff(128, 13), puff(128, 14)];
+    if (o.color) {
+      sprites = sprites.map(function (s) {
+        var c = newCanvas(s.width, s.height), g = c.getContext('2d');
+        g.drawImage(s, 0, 0);
+        g.globalCompositeOperation = 'source-in';
+        g.fillStyle = 'rgb(' + o.color + ')';
+        g.fillRect(0, 0, c.width, c.height);
+        return c;
+      });
+    }
+    var A = o.area, clouds = [];
+    function spawn(c, anywhere) {
+      c.x = A[0] + rnd() * A[2];
+      c.y = A[1] + rnd() * A[3];
+      c.life = o.life * (0.7 + rnd() * 0.6);
+      c.age = anywhere ? rnd() * c.life : 0;
+      c.s = o.size0 + rnd() * (o.size1 - o.size0);
+      c.sx = 1.2 + rnd() * 0.6;              // wider than tall, like a bank
+      c.sp = sprites[Math.floor(rnd() * sprites.length)];
+      c.rot = (rnd() - 0.5) * 0.6;
+      c.k = rnd() * 100;
+      return c;
+    }
+    for (var i = 0; i < o.count; i++) clouds.push(spawn({}, true));
+    return {
+      layer: 45,
+      draw: function (ctx, t, dt) {
+        for (var i = 0; i < clouds.length; i++) {
+          var c = clouds[i];
+          c.age += dt;
+          if (c.age >= c.life) spawn(c, false);
+          c.x += (o.drift[0] + noise(t * 0.07 + c.k) * o.wander) * dt;
+          c.y += (o.drift[1] + noise(t * 0.07 + c.k + 50) * o.wander * 0.6) * dt;
+          var a = c.age / c.life, f = Math.sin(a * Math.PI);    // swell in, thin out
+          var s = c.s * (0.85 + 0.3 * a);
+          ctx.globalAlpha = o.alpha * f * f;
+          ctx.save();
+          ctx.translate(c.x, c.y);
+          ctx.rotate(c.rot);
+          ctx.drawImage(c.sp, -s * c.sx / 2, -s / 2, s * c.sx, s);
+          ctx.restore();
+        }
+        ctx.globalAlpha = 1;
+      }
+    };
+  }
+
   // Soft pulsing glows: fungus, crystals, runes.
   function glows(o) {
     o = opts(o, {color: '110,255,190', radius: 38, period: 4, min: 0.06, max: 0.24, points: []});
@@ -764,6 +820,7 @@ var MapFx = (function () {
         else if (e.type === 'smoke') layers.push(smoke(e));
         else if (e.type === 'glows') layers.push(glows(e));
         else if (e.type === 'flow') layers.push(flow(e));
+        else if (e.type === 'mist') layers.push(mist(e));
       } catch (err) {
         if (window.console) console.warn('map effect "' + e.type + '" skipped', err);
       }
