@@ -1,7 +1,7 @@
 package com.rpgmaps.tabletop.ui.map
 
 /**
- * Framing for the "Fit map to screen" setting: the whole map inside the TV's
+ * Framing for "Fit map to screen" once a TV is connected: the whole map inside the TV's
  * box, as large as it will go. A map the TV's shape fills it edge to edge; a
  * narrower one (4:3 on a 16:9 TV) fills the height with bars at the sides; a
  * wider one fills the width, so nothing is ever cut off.

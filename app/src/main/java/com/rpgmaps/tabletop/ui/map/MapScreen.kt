@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.FitScreen
-import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
@@ -46,7 +45,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -142,14 +140,6 @@ fun MapScreen(
                         DropdownMenuItem(
                             text = { Text("Fit map to screen") },
                             leadingIcon = { Icon(Icons.Default.FitScreen, null) },
-                            trailingIcon = {
-                                Checkbox(checked = viewModel.fitToTv, onCheckedChange = null)
-                            },
-                            onClick = { menuOpen = false; viewModel.toggleFitToTv() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Zoom out to fit") },
-                            leadingIcon = { Icon(Icons.Default.ZoomOutMap, null) },
                             onClick = { menuOpen = false; viewModel.fitToScreen() },
                         )
                         DropdownMenuItem(
