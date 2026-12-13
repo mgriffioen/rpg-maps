@@ -28,6 +28,7 @@ class MapFiles(context: Context, val id: String) {
     val fog: File get() = File(dir, "fog.png")
     val drawings: File get() = File(dir, "drawings.json")
     val effects: File get() = File(dir, "effects.mapfx")
+    val view: File get() = File(dir, "view.json")
 
     fun ensureDir(): File = dir.apply { mkdirs() }
 

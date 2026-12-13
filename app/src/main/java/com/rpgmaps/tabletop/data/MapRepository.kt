@@ -112,6 +112,12 @@ class MapRepository(private val context: Context) {
             }
         }
 
+        if (scale != 1f) {
+            readView(id)?.let { v ->
+                writeView(id, SavedView(v.cx * scale, v.cy * scale, v.halfH * scale))
+            }
+        }
+
         // The fog mask is kept as it is: it is stored at its own resolution
         // and FogMask.restoreFrom stretches it onto the new fog size.
         val updated = map.copy(
@@ -249,6 +255,26 @@ class MapRepository(private val context: Context) {
         val files = MapFiles(context, id)
         files.ensureDir()
         writeAtomically(files.drawings, DisplayJson.encodeToString(drawingsSerializer, drawings).toByteArray())
+    }
+
+    // --- saved framing ---------------------------------------------------
+
+    /**
+     * Where the DM left this map: centre and zoom, in map pixels. Null when it
+     * was never saved or the file is unreadable, and the map then opens fitted.
+     */
+    suspend fun readView(id: String): SavedView? = withContext(Dispatchers.IO) {
+        val file = MapFiles(context, id).view
+        if (!file.exists()) return@withContext null
+        runCatching { DisplayJson.decodeFromString(SavedView.serializer(), file.readText()) }
+            .getOrNull()
+            ?.takeIf { it.cx.isFinite() && it.cy.isFinite() && it.halfH.isFinite() && it.halfH > 0f }
+    }
+
+    suspend fun writeView(id: String, view: SavedView) = withContext(Dispatchers.IO) {
+        val files = MapFiles(context, id)
+        files.ensureDir()
+        writeAtomically(files.view, DisplayJson.encodeToString(SavedView.serializer(), view).toByteArray())
     }
 
     // --- effects -----------------------------------------------------------

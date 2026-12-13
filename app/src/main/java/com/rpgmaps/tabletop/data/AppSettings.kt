@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.rpgmaps.tabletop.ui.map.BrushSize
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,7 +22,8 @@ class AppSettings(private val context: Context) {
         val displayMaxDim: Int = ImageImporter.DEFAULT_DISPLAY_MAX_DIM,
         /** Physical diagonal of the table TV, used by scale-to-life mode. */
         val tvDiagonalInches: Float = 43f,
-        val brushRadiusMapPx: Float = 90f,
+        /** Reveal/Hide brush slider position, 0..1; see [com.rpgmaps.tabletop.ui.map.BrushSize]. */
+        val brushSize: Float = BrushSize.DEFAULT_POSITION,
         val brushSoftness: Float = 0.35f,
         val blankText: String = "",
         val serverPort: Int = DEFAULT_PORT,
@@ -59,7 +61,7 @@ class AppSettings(private val context: Context) {
         Snapshot(
             displayMaxDim = p[KEY_DISPLAY_MAX_DIM] ?: ImageImporter.DEFAULT_DISPLAY_MAX_DIM,
             tvDiagonalInches = p[KEY_TV_DIAGONAL] ?: 43f,
-            brushRadiusMapPx = p[KEY_BRUSH_RADIUS] ?: 90f,
+            brushSize = (p[KEY_BRUSH_SIZE] ?: BrushSize.DEFAULT_POSITION).coerceIn(0f, 1f),
             brushSoftness = p[KEY_BRUSH_SOFTNESS] ?: 0.35f,
             blankText = p[KEY_BLANK_TEXT] ?: "",
             serverPort = p[KEY_SERVER_PORT] ?: DEFAULT_PORT,
@@ -74,7 +76,7 @@ class AppSettings(private val context: Context) {
 
     suspend fun setDisplayMaxDim(value: Int) = put(KEY_DISPLAY_MAX_DIM, value)
     suspend fun setTvDiagonalInches(value: Float) = put(KEY_TV_DIAGONAL, value)
-    suspend fun setBrushRadiusMapPx(value: Float) = put(KEY_BRUSH_RADIUS, value)
+    suspend fun setBrushSize(value: Float) = put(KEY_BRUSH_SIZE, value.coerceIn(0f, 1f))
     suspend fun setBrushSoftness(value: Float) = put(KEY_BRUSH_SOFTNESS, value)
     suspend fun setBlankText(value: String) = put(KEY_BLANK_TEXT, value)
     suspend fun setServerPort(value: Int) = put(KEY_SERVER_PORT, value)
@@ -100,7 +102,9 @@ class AppSettings(private val context: Context) {
 
         private val KEY_DISPLAY_MAX_DIM = intPreferencesKey("display_max_dim")
         private val KEY_TV_DIAGONAL = floatPreferencesKey("tv_diagonal_inches")
-        private val KEY_BRUSH_RADIUS = floatPreferencesKey("brush_radius_map_px")
+        // A new key rather than reusing "brush_radius_map_px": that one held map
+        // pixels, which read as a slider position would be a giant brush.
+        private val KEY_BRUSH_SIZE = floatPreferencesKey("brush_size")
         private val KEY_BRUSH_SOFTNESS = floatPreferencesKey("brush_softness")
         private val KEY_BLANK_TEXT = stringPreferencesKey("blank_text")
         private val KEY_SERVER_PORT = intPreferencesKey("server_port")
