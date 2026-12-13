@@ -554,23 +554,32 @@ var MapFx = (function () {
     return [lightLayer, flameLayer];
   }
 
-  // Smoke rising, growing and drifting until it fades.
+  // Smoke (or steam) rising, growing and drifting until it fades. A negative
+  // rise sinks instead, for steam rolling down steps. `width` spreads where
+  // puffs start (a doorway, not a chimney); `pulse` puffs in bursts every so
+  // many seconds, `pulseDepth` 0..1 how strongly.
   function smoke(o) {
-    o = opts(o, {x: 0, y: 0, rise: 120, drift: -26, gust: 10, rate: 2.6, life: 6, size0: 10, size1: 54, alpha: 0.32});
+    o = opts(o, {x: 0, y: 0, rise: 120, drift: -26, gust: 10, rate: 2.6, life: 6, size0: 10, size1: 54, alpha: 0.32,
+      width: 6, pulse: 0, pulseDepth: 0.85});
     var key = 'smoke' + o.x + ',' + o.y;
-    var rnd = mulberry32(hash(key)), noise = makeNoise(hash(key + 'w'));
+    var rnd = mulberry32(hash(key)), noise = makeNoise(hash(key + 'w')), ph = rnd() * 6.3;
     var sprites = [puff(96, 1), puff(96, 2), puff(96, 3)];
     var puffs = [], acc = 0;
     function spawn(age) {
       puffs.push({age: age, sp: sprites[Math.floor(rnd() * 3)], rot: rnd() * 6.3, vr: (rnd() - 0.5) * 0.4,
-        life: o.life * (0.8 + rnd() * 0.4), jx: (rnd() - 0.5) * 6, k: rnd()});
+        life: o.life * (0.8 + rnd() * 0.4), jx: (rnd() - 0.5) * o.width, k: rnd()});
+    }
+    function rate(t) {
+      if (!(o.pulse > 0)) return o.rate;
+      var s = 0.5 + 0.5 * Math.sin((t / o.pulse) * Math.PI * 2 + ph);
+      return o.rate * Math.max(0, 1 - o.pulseDepth + o.pulseDepth * 2 * s * s);
     }
     // Start with a column already standing, not an empty sky.
     for (var n = 0; n < o.rate * o.life; n++) spawn(rnd() * o.life * 0.8);
     return {
       layer: 40,
       draw: function (ctx, t, dt) {
-        acc += dt * o.rate;
+        acc += dt * rate(t);
         while (acc >= 1) { acc -= 1; spawn(0); }
         var wind = o.drift + noise(t * 0.2) * o.gust;
         for (var i = puffs.length - 1; i >= 0; i--) {

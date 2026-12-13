@@ -50,7 +50,7 @@ One JSON file holding everything a map's effects need:
 | Type | What it draws | Main options (defaults) |
 |---|---|---|
 | `fire` | Flickering light on the ground around it and, optionally, its reflection; flame tongues over the painted flames; embers | `x`, `y` centre of the flames, `w` 40 / `h` 18 their size; `lightRadius` 150, `lightAlpha` 0.2, `lightColor` "255,150,60"; `reflection` `{x, y, w, h, alpha}`; `flameRate` 55/s, `flameRise` 34, `flameSize` 11, `flameAlpha` 0.65; `emberRate` 4/s |
-| `smoke` | Puffs that rise, grow, drift with a gusting wind and fade | `x`, `y` source; `rise` 120, `drift` -26, `gust` 10; `rate` 2.6/s, `life` 6 s; `size0` 10 → `size1` 54; `alpha` 0.32 |
+| `smoke` | Smoke or steam: puffs that rise, grow, drift with a gusting wind and fade | `x`, `y` source; `rise` 120, `drift` -26, `gust` 10; `rate` 2.6/s, `life` 6 s; `size0` 10 → `size1` 54; `alpha` 0.32; `width` 6 (spread of where puffs start); `pulse` 0 s (puff in bursts this often), `pulseDepth` 0.85. A negative `rise` sinks, for steam rolling down steps |
 | `floaters` | Cut-outs that bob (swell, lift and rock) with a shadow that moves under them, and a ripple when they settle | `sprites` `{pads, occluders}` (from `cut_pads.py`); `amp` 0.055 / `period` 4.5 s, big pads (`rx` > 100) `ampBig` 0.018 / `periodBig` 8 s; `tilt` 1.6°, `shadow` 0.55; `ripples` true, `rippleMinRx` 24, `rippleLife` 2.6, `rippleAlpha` 0.26 |
 | `ripples` | Small rings on open water now and then | `points` `[[x, y, spread], ...]`; `every` 2.2 s, `life` 2.2 s, `size` 18, `alpha` 0.3 |
 | `glows` | Soft pulsing light | `points` `[[x, y, radius?], ...]`; `color` "110,255,190", `radius` 38, `period` 4 s, `min` 0.06 / `max` 0.24 |
