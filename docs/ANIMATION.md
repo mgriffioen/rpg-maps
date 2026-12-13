@@ -94,6 +94,31 @@ The tools are in `tools/mapfx/` and need Python 3 with `pillow`, `numpy` and
    you see is what the TV draws. It also has buttons to test fog, rotation and
    zoom.
 
+## Widening a map
+
+If a map is extended to fill the TV (say from 4:3 to 16:9), its effects do not
+need placing again. Keep the original art unchanged in the middle of the new
+image, then:
+
+```
+python tools/mapfx/widen.py <fx dir> original.png widened.png <out dir> --restore-centre
+python tools/mapfx/make_bundle.py <out dir>/fx.json "My Map.mapfx"
+```
+
+`<fx dir>` holds the map's `fx.json` (and `sprites.json`/`sprites.png` for
+floaters). The tool matches the two images to find exactly where the original
+sits in the widened one, even if the extending tool moved or resized it a
+little, and writes the effects moved by that amount to `<out dir>`. If the
+original was resized, it sets `map` `w`/`h` so the player view scales every
+effect to match. `--restore-centre` also writes `<out dir>/map.png`: the
+widened image with the original's own pixels pasted back in the middle, for
+tools that redraw it slightly softer. Nothing is added in the new side areas,
+so extend a river, mist or snow that carries on past the old edge by hand.
+
+On the tablet, import a widened map as a new map rather than using **Replace
+image**: that treats the new file as the same picture at another resolution
+and would stretch the grid, fog and drawings.
+
 ## How it travels
 
 The bundle goes across exactly like the image, after it:
