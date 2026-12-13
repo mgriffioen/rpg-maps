@@ -43,17 +43,20 @@ One JSON file holding everything a map's effects need:
   scales from there to the map's render, so positions are in the original's
   pixels.
 - `atlas` is optional: a PNG of cut-outs used by `floaters`.
-- `effects` is a list, drawn in a fixed layer order: firelight, ripples,
-  floaters, flames, smoke, glows. Any option left out takes the default shown
+- `effects` is a list, drawn in a fixed layer order: firelight, running
+  water, ripples, floaters, flames, smoke, mist, motes, glows. Any option left out takes the default shown
   below. An effect with `"off": true` is skipped.
 
 | Type | What it draws | Main options (defaults) |
 |---|---|---|
 | `fire` | Flickering light on the ground around it and, optionally, its reflection; flame tongues over the painted flames; embers | `x`, `y` centre of the flames, `w` 40 / `h` 18 their size; `lightRadius` 150, `lightAlpha` 0.2, `lightColor` "255,150,60"; `reflection` `{x, y, w, h, alpha}`; `flameRate` 55/s, `flameRise` 34, `flameSize` 11, `flameAlpha` 0.65; `emberRate` 4/s |
-| `smoke` | Puffs that rise, grow, drift with a gusting wind and fade | `x`, `y` source; `rise` 120, `drift` -26, `gust` 10; `rate` 2.6/s, `life` 6 s; `size0` 10 → `size1` 54; `alpha` 0.32 |
+| `smoke` | Smoke or steam: puffs that rise, grow, drift with a gusting wind and fade | `x`, `y` source; `rise` 120, `drift` -26, `gust` 10; `rate` 2.6/s, `life` 6 s; `size0` 10 → `size1` 54; `alpha` 0.32; `width` 6 (spread of where puffs start); `pulse` 0 s (puff in bursts this often), `pulseDepth` 0.85. A negative `rise` sinks, for steam rolling down steps |
 | `floaters` | Cut-outs that bob (swell, lift and rock) with a shadow that moves under them, and a ripple when they settle | `sprites` `{pads, occluders}` (from `cut_pads.py`); `amp` 0.055 / `period` 4.5 s, big pads (`rx` > 100) `ampBig` 0.018 / `periodBig` 8 s; `tilt` 1.6°, `shadow` 0.55; `ripples` true, `rippleMinRx` 24, `rippleLife` 2.6, `rippleAlpha` 0.26 |
 | `ripples` | Small rings on open water now and then | `points` `[[x, y, spread], ...]`; `every` 2.2 s, `life` 2.2 s, `size` 18, `alpha` 0.3 |
-| `glows` | Soft pulsing light | `points` `[[x, y, radius?], ...]`; `color` "110,255,190", `radius` 38, `period` 4 s, `min` 0.06 / `max` 0.24 |
+| `glows` | Soft pulsing light | `points` `[[x, y, radius?], ...]`; `color` "110,255,190", `radius` 38, `period` 4 s, `min` 0.06 / `max` 0.24; `beat` 1 makes every point thump together in a lub-dub once per `period`, `delay` (s) shifts the beat so a second glow can echo it |
+| `mist` | Big soft banks of mist or steam that swell into view somewhere in an area, wander with the wind and thin away, then gather again elsewhere | `area` `[x, y, w, h]` where they form (they may drift past it as they fade); `count` 8; `size0` 120 → `size1` 220; `alpha` 0.16; `life` 14 s; `drift` `[8, -2]` px/s, `wander` 10; `color` optional tint, e.g. "200,255,220" |
+| `motes` | Specks drifting and twinkling in an area: dust in a beam of light, spores, fireflies, magic | `area` `[x, y, w, h]`; `count` 30, `size` 3, `color` "255,245,220", `alpha` 0.7; `rise` 4 px/s (negative sinks), `wander` 6; `twinkle` 0.5; `life` 6 s |
+| `flow` | Foam flecks and glints carried along a stream: fast and white over rapids, slow and sparse in pools, slower near the banks | `paths` `[{pts: [[x, y, width?, speed?, foam?], ...], density?}, ...]` down the middle of each stream, in the direction it runs; per-point values default to the effect's `width` 40, `speed` 45 px/s, `foam` 1 (0 = no flecks there); `density` 1 (flecks per 10 px of path), `alpha` 0.42, `streak` 0.22 (fleck length per unit of speed), `glints` 0.18 (share that twinkle instead), `lineWidth` 1.4, `soft` 1 (fuzzy edges on flecks and glints; 0 = crisp lines), `color` "235,250,255" |
 
 A floating pad only ever grows, to 100–106 % of its size, and never shrinks.
 That way the pad painted in the map is always covered and nothing underneath

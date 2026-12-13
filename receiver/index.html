@@ -554,23 +554,32 @@ var MapFx = (function () {
     return [lightLayer, flameLayer];
   }
 
-  // Smoke rising, growing and drifting until it fades.
+  // Smoke (or steam) rising, growing and drifting until it fades. A negative
+  // rise sinks instead, for steam rolling down steps. `width` spreads where
+  // puffs start (a doorway, not a chimney); `pulse` puffs in bursts every so
+  // many seconds, `pulseDepth` 0..1 how strongly.
   function smoke(o) {
-    o = opts(o, {x: 0, y: 0, rise: 120, drift: -26, gust: 10, rate: 2.6, life: 6, size0: 10, size1: 54, alpha: 0.32});
+    o = opts(o, {x: 0, y: 0, rise: 120, drift: -26, gust: 10, rate: 2.6, life: 6, size0: 10, size1: 54, alpha: 0.32,
+      width: 6, pulse: 0, pulseDepth: 0.85});
     var key = 'smoke' + o.x + ',' + o.y;
-    var rnd = mulberry32(hash(key)), noise = makeNoise(hash(key + 'w'));
+    var rnd = mulberry32(hash(key)), noise = makeNoise(hash(key + 'w')), ph = rnd() * 6.3;
     var sprites = [puff(96, 1), puff(96, 2), puff(96, 3)];
     var puffs = [], acc = 0;
     function spawn(age) {
       puffs.push({age: age, sp: sprites[Math.floor(rnd() * 3)], rot: rnd() * 6.3, vr: (rnd() - 0.5) * 0.4,
-        life: o.life * (0.8 + rnd() * 0.4), jx: (rnd() - 0.5) * 6, k: rnd()});
+        life: o.life * (0.8 + rnd() * 0.4), jx: (rnd() - 0.5) * o.width, k: rnd()});
+    }
+    function rate(t) {
+      if (!(o.pulse > 0)) return o.rate;
+      var s = 0.5 + 0.5 * Math.sin((t / o.pulse) * Math.PI * 2 + ph);
+      return o.rate * Math.max(0, 1 - o.pulseDepth + o.pulseDepth * 2 * s * s);
     }
     // Start with a column already standing, not an empty sky.
     for (var n = 0; n < o.rate * o.life; n++) spawn(rnd() * o.life * 0.8);
     return {
       layer: 40,
       draw: function (ctx, t, dt) {
-        acc += dt * o.rate;
+        acc += dt * rate(t);
         while (acc >= 1) { acc -= 1; spawn(0); }
         var wind = o.drift + noise(t * 0.2) * o.gust;
         for (var i = puffs.length - 1; i >= 0; i--) {
@@ -593,25 +602,248 @@ var MapFx = (function () {
     };
   }
 
+  // Banks of mist or steam drifting through an area: big soft clouds that
+  // swell into view, wander with the wind and thin away, then gather again
+  // somewhere else. `area` [x, y, w, h] is where they form; they may drift
+  // past its edges as they fade.
+  function mist(o) {
+    o = opts(o, {area: [0, 0, 400, 300], count: 8, size0: 120, size1: 220, alpha: 0.16, life: 14,
+      drift: [8, -2], wander: 10, color: null});
+    var key = 'mist' + o.area.join(','), rnd = mulberry32(hash(key)), noise = makeNoise(hash(key + 'w'));
+    var sprites = [puff(128, 11), puff(128, 12), puff(128, 13), puff(128, 14)];
+    if (o.color) {
+      sprites = sprites.map(function (s) {
+        var c = newCanvas(s.width, s.height), g = c.getContext('2d');
+        g.drawImage(s, 0, 0);
+        g.globalCompositeOperation = 'source-in';
+        g.fillStyle = 'rgb(' + o.color + ')';
+        g.fillRect(0, 0, c.width, c.height);
+        return c;
+      });
+    }
+    var A = o.area, clouds = [];
+    function spawn(c, anywhere) {
+      c.x = A[0] + rnd() * A[2];
+      c.y = A[1] + rnd() * A[3];
+      c.life = o.life * (0.7 + rnd() * 0.6);
+      c.age = anywhere ? rnd() * c.life : 0;
+      c.s = o.size0 + rnd() * (o.size1 - o.size0);
+      c.sx = 1.2 + rnd() * 0.6;              // wider than tall, like a bank
+      c.sp = sprites[Math.floor(rnd() * sprites.length)];
+      c.rot = (rnd() - 0.5) * 0.6;
+      c.k = rnd() * 100;
+      return c;
+    }
+    for (var i = 0; i < o.count; i++) clouds.push(spawn({}, true));
+    return {
+      layer: 45,
+      draw: function (ctx, t, dt) {
+        for (var i = 0; i < clouds.length; i++) {
+          var c = clouds[i];
+          c.age += dt;
+          if (c.age >= c.life) spawn(c, false);
+          c.x += (o.drift[0] + noise(t * 0.07 + c.k) * o.wander) * dt;
+          c.y += (o.drift[1] + noise(t * 0.07 + c.k + 50) * o.wander * 0.6) * dt;
+          var a = c.age / c.life, f = Math.sin(a * Math.PI);    // swell in, thin out
+          var s = c.s * (0.85 + 0.3 * a);
+          ctx.globalAlpha = o.alpha * f * f;
+          ctx.save();
+          ctx.translate(c.x, c.y);
+          ctx.rotate(c.rot);
+          ctx.drawImage(c.sp, -s * c.sx / 2, -s / 2, s * c.sx, s);
+          ctx.restore();
+        }
+        ctx.globalAlpha = 1;
+      }
+    };
+  }
+
+  // Specks drifting and twinkling in an area: dust in a beam of light,
+  // spores, fireflies, magic. Each wanders slowly on its own path and fades
+  // in and out. `area` [x, y, w, h].
+  function motes(o) {
+    o = opts(o, {area: [0, 0, 200, 200], count: 30, size: 3, color: '255,245,220', alpha: 0.7,
+      rise: 4, wander: 6, twinkle: 0.5, life: 6});
+    var A = o.area, rnd = mulberry32(hash('motes' + A.join(','))), noise = makeNoise(hash('motesw' + A.join(',')));
+    var dot = softDot(o.color, 16, 0.25), ms = [];
+    function spawn(m, anywhere) {
+      m.x = A[0] + rnd() * A[2]; m.y = A[1] + rnd() * A[3];
+      m.life = o.life * (0.6 + rnd() * 0.8); m.age = anywhere ? rnd() * m.life : 0;
+      m.s = o.size * (0.6 + rnd() * 0.8); m.k = rnd() * 100; m.tw = 2 + rnd() * 4;
+      return m;
+    }
+    for (var i = 0; i < o.count; i++) ms.push(spawn({}, true));
+    return {
+      layer: 48,
+      draw: function (ctx, t, dt) {
+        ctx.globalCompositeOperation = 'lighter';
+        for (var i = 0; i < ms.length; i++) {
+          var m = ms[i];
+          m.age += dt;
+          if (m.age >= m.life) spawn(m, false);
+          m.x += noise(t * 0.3 + m.k) * o.wander * dt;
+          m.y += (noise(t * 0.3 + m.k + 50) * o.wander - o.rise) * dt;
+          var a = m.age / m.life, f = Math.sin(a * Math.PI);
+          var tw = 1 - o.twinkle + o.twinkle * (0.5 + 0.5 * Math.sin(t * m.tw + m.k));
+          ctx.globalAlpha = o.alpha * f * tw;
+          ctx.drawImage(dot, m.x - m.s, m.y - m.s, m.s * 2, m.s * 2);
+        }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    };
+  }
+
   // Soft pulsing glows: fungus, crystals, runes.
   function glows(o) {
-    o = opts(o, {color: '110,255,190', radius: 38, period: 4, min: 0.06, max: 0.24, points: []});
+    o = opts(o, {color: '110,255,190', radius: 38, period: 4, min: 0.06, max: 0.24, points: [], beat: 0, delay: 0});
     var sprite = softDot(o.color, 128, 0.2), rnd = mulberry32(hash('glow' + o.color));
     var pts = o.points.map(function (p) {
       return {x: p[0], y: p[1], r: p[2] || o.radius, ph: rnd() * 6.3, per: o.period * (0.7 + rnd() * 0.6)};
     });
+    // beat: every point thumps together in a lub-dub, once per period, after
+    // an optional delay (seconds) so a second glow can echo the first.
+    function thump(t) {
+      var u = ((t - o.delay) / o.period) % 1;
+      if (u < 0) u += 1;
+      var a = (u - 0.04) / 0.045, b = (u - 0.2) / 0.05;
+      return Math.min(1, Math.exp(-a * a) + 0.65 * Math.exp(-b * b));
+    }
     return {
       layer: 50,
       draw: function (ctx, t) {
         ctx.globalCompositeOperation = 'lighter';
         for (var i = 0; i < pts.length; i++) {
-          var p = pts[i], k = 0.5 + 0.5 * Math.sin((t / p.per) * Math.PI * 2 + p.ph);
+          var p = pts[i], k = o.beat ? thump(t) : 0.5 + 0.5 * Math.sin((t / p.per) * Math.PI * 2 + p.ph);
           ctx.globalAlpha = o.min + (o.max - o.min) * k;
           var r = p.r * (0.92 + 0.12 * k);
           ctx.drawImage(sprite, p.x - r, p.y - r, r * 2, r * 2);
         }
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
+      }
+    };
+  }
+
+  // Running water: foam flecks and glints carried along each path. A path is
+  // a list of [x, y, width, speed, foam] points down the middle of the
+  // stream (width, speed and foam optional, defaulting to the effect's own),
+  // so rapids can run fast and white while pools idle. Drawn as plain line
+  // strokes, batched by brightness, so a long river stays cheap.
+  function flow(o) {
+    o = opts(o, {paths: [], width: 40, speed: 45, foam: 1, density: 1, streak: 0.22,
+      color: '235,250,255', alpha: 0.42, glints: 0.18, lineWidth: 1.4, soft: 1});
+    var BUCKETS = 6, rnd = mulberry32(hash('flow' + JSON.stringify(o.paths).length));
+    var paths = [], parts = [];
+    o.paths.forEach(function (raw) {
+      var pts = raw.pts || raw;
+      if (!pts || pts.length < 2) return;
+      var P = [], len = 0, maxFoam = 0;
+      for (var i = 0; i < pts.length; i++) {
+        var q = pts[i], p = {x: q[0], y: q[1],
+          w: q[2] || raw.width || o.width, sp: q[3] || raw.speed || o.speed,
+          f: q[4] !== undefined && q[4] !== null ? q[4] : (raw.foam !== undefined ? raw.foam : o.foam)};
+        if (i) len += Math.sqrt((p.x - P[i - 1].x) * (p.x - P[i - 1].x) + (p.y - P[i - 1].y) * (p.y - P[i - 1].y));
+        p.s = len;
+        if (p.f > maxFoam) maxFoam = p.f;
+        P.push(p);
+      }
+      if (len <= 0 || maxFoam <= 0) return;
+      var path = {P: P, len: len, maxFoam: maxFoam};
+      paths.push(path);
+      var n = Math.round(len / 10 * o.density * (raw.density || 1));
+      for (var k = 0; k < n; k++) parts.push(spawn({path: path}, true));
+    });
+    // Where along a path, interpolated: position, direction, width, speed, foam.
+    function at(path, s, r) {
+      var P = path.P, i = r.seg || 1;
+      if (i >= P.length || P[i - 1].s > s) i = 1;
+      while (i < P.length - 1 && P[i].s < s) i++;
+      r.seg = i;
+      var a = P[i - 1], b = P[i], d = b.s - a.s, u = d > 0 ? (s - a.s) / d : 0;
+      r.x = a.x + (b.x - a.x) * u; r.y = a.y + (b.y - a.y) * u;
+      r.tx = d > 0 ? (b.x - a.x) / d : 1; r.ty = d > 0 ? (b.y - a.y) / d : 0;
+      r.w = a.w + (b.w - a.w) * u; r.sp = a.sp + (b.sp - a.sp) * u; r.f = a.f + (b.f - a.f) * u;
+      return r;
+    }
+    // A new fleck somewhere along its path, more often where the water is white.
+    function spawn(p, anywhere) {
+      var path = p.path, tmp = {};
+      for (var tries = 0; tries < 8; tries++) {
+        p.s = rnd() * path.len;
+        if (rnd() * path.maxFoam <= at(path, p.s, tmp).f) break;
+      }
+      p.seg = 0;
+      p.off = (rnd() - 0.5) * (0.55 + 0.45 * rnd());    // across the stream, bunched mid-channel
+      p.life = 1.2 + rnd() * 2.2;
+      p.age = anywhere ? rnd() * p.life : 0;
+      p.glint = rnd() < o.glints;
+      p.ph = rnd() * 6.3;
+      p.wob = 0.5 + rnd();
+      return p;
+    }
+    var r = {}, lines = [], dots = [];
+    for (var b = 0; b < BUCKETS; b++) lines.push([]);
+    // [line width, share of alpha] per stroke pass; soft 0 is one crisp line.
+    var sf = Math.max(0, o.soft), lw = o.lineWidth;
+    var glint = sf > 0 ? softDot('255,255,255', 16, 0.3) : newCanvas(1, 1);
+    if (!(sf > 0)) { var gg = glint.getContext('2d'); gg.fillStyle = '#fff'; gg.fillRect(0, 0, 1, 1); }
+    var passes = sf > 0
+      ? [[lw * (1 + 2.6 * sf), 0.2], [lw * (1 + 1.1 * sf), 0.35], [lw * Math.max(0.6, 1 - 0.3 * sf), 0.7]]
+      : [[lw, 1]];
+    return {
+      layer: 12,
+      draw: function (ctx, t, dt) {
+        var i, j, p, a, fade, k;
+        for (b = 0; b < BUCKETS; b++) lines[b].length = 0;
+        dots.length = 0;
+        for (i = 0; i < parts.length; i++) {
+          p = parts[i];
+          p.age += dt;
+          if (p.age >= p.life) spawn(p, false);
+          r.seg = p.seg;
+          at(p.path, p.s, r);
+          p.seg = r.seg;
+          // Slower near the banks than in mid-channel.
+          var v = r.sp * (1 - p.off * p.off * 1.6);
+          p.s += v * dt;
+          if (p.s >= p.path.len) { spawn(p, false); continue; }
+          a = p.age / p.life;
+          fade = a < 0.2 ? a / 0.2 : a > 0.7 ? (1 - a) / 0.3 : 1;
+          var nx = -r.ty, ny = r.tx, wob = Math.sin(t * p.wob * 2 + p.ph) * 0.06;
+          var x = r.x + nx * r.w * (p.off + wob), y = r.y + ny * r.w * (p.off + wob);
+          if (p.glint) {
+            k = Math.pow(0.5 + 0.5 * Math.sin(t * 7 * p.wob + p.ph), 6);
+            if (k > 0.05) dots.push(x, y, k * fade * Math.min(1, r.f + 0.4));
+            continue;
+          }
+          var L = Math.max(2.5, Math.min(28, v * o.streak));
+          var bright = fade * Math.min(1, r.f);
+          j = Math.min(BUCKETS - 1, Math.floor(bright * BUCKETS));
+          if (j <= 0 && bright < 0.08) continue;
+          lines[j].push(x - r.tx * L * 0.5, y - r.ty * L * 0.5, x + r.tx * L * 0.5, y + r.ty * L * 0.5);
+        }
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgb(' + o.color + ')';
+        for (b = 0; b < BUCKETS; b++) {
+          var L2 = lines[b];
+          if (!L2.length) continue;
+          ctx.beginPath();
+          for (i = 0; i < L2.length; i += 4) { ctx.moveTo(L2[i], L2[i + 1]); ctx.lineTo(L2[i + 2], L2[i + 3]); }
+          // The same strokes again, wide and faint to narrow and bright, for
+          // a soft edge without a blur filter.
+          for (j = 0; j < passes.length; j++) {
+            ctx.lineWidth = passes[j][0];
+            ctx.globalAlpha = o.alpha * (b + 1) / BUCKETS * passes[j][1];
+            ctx.stroke();
+          }
+        }
+        var gs = 2 + 3 * sf;
+        for (i = 0; i < dots.length; i += 3) {
+          ctx.globalAlpha = Math.min(1, dots[i + 2] * 0.9);
+          ctx.drawImage(glint, dots[i] - gs / 2, dots[i + 1] - gs / 2, gs, gs);
+        }
+        ctx.globalAlpha = 1;
       }
     };
   }
@@ -631,6 +863,9 @@ var MapFx = (function () {
         else if (e.type === 'fire') layers.push.apply(layers, fire(e));
         else if (e.type === 'smoke') layers.push(smoke(e));
         else if (e.type === 'glows') layers.push(glows(e));
+        else if (e.type === 'flow') layers.push(flow(e));
+        else if (e.type === 'mist') layers.push(mist(e));
+        else if (e.type === 'motes') layers.push(motes(e));
       } catch (err) {
         if (window.console) console.warn('map effect "' + e.type + '" skipped', err);
       }
