@@ -55,11 +55,6 @@ class AppSettings(private val context: Context) {
          * and a slow TV stick is slow for every map.
          */
         val animateMaps: Boolean = true,
-        /**
-         * Frame each map to the TV's box rather than to the tablet's screen:
-         * the whole map as large as the TV allows. See [com.rpgmaps.tabletop.ui.map.TvFit].
-         */
-        val fitToTv: Boolean = false,
     )
 
     val flow: Flow<Snapshot> = context.settingsStore.data.map { p ->
@@ -76,7 +71,6 @@ class AppSettings(private val context: Context) {
             drawWidth = p[KEY_DRAW_WIDTH] ?: DEFAULT_DRAW_WIDTH,
             librarySort = LibrarySort.fromKey(p[KEY_LIBRARY_SORT]),
             animateMaps = p[KEY_ANIMATE_MAPS] ?: true,
-            fitToTv = p[KEY_FIT_TO_TV] ?: false,
         )
     }
 
@@ -93,7 +87,6 @@ class AppSettings(private val context: Context) {
     // Stored by name, so reordering the enum cannot change anyone's choice.
     suspend fun setLibrarySort(value: LibrarySort) = put(KEY_LIBRARY_SORT, value.name)
     suspend fun setAnimateMaps(value: Boolean) = put(KEY_ANIMATE_MAPS, value)
-    suspend fun setFitToTv(value: Boolean) = put(KEY_FIT_TO_TV, value)
 
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         context.settingsStore.edit { it[key] = value }
@@ -121,6 +114,5 @@ class AppSettings(private val context: Context) {
         private val KEY_DRAW_WIDTH = floatPreferencesKey("draw_width")
         private val KEY_LIBRARY_SORT = stringPreferencesKey("library_sort")
         private val KEY_ANIMATE_MAPS = booleanPreferencesKey("animate_maps")
-        private val KEY_FIT_TO_TV = booleanPreferencesKey("fit_to_tv")
     }
 }

@@ -41,9 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -467,7 +465,6 @@ class MapViewModel(
             mapRotationQuarters = settings.mapRotationQuarters
             animating = settings.animateMaps
             savedView = app.repository.readView(mapId)
-            fitToTv = settings.fitToTv
             view = savedView?.let { restoredView(entity, it) } ?: defaultView(entity)
 
             app.repository.markOpened(mapId)
@@ -547,9 +544,6 @@ class MapViewModel(
     var receiverAspect by mutableStateOf<Float?>(null)
         private set
 
-    /** The "Fit map to screen" setting, kept current while the map is open. */
-    private var fitToTv = false
-
     /** Whether the DM has moved the map since it opened; an untouched fit is not saved. */
     private var viewTouched = false
 
@@ -563,18 +557,16 @@ class MapViewModel(
                     ?.let { it.receiverW.toFloat() / it.receiverH.toFloat() }
                 val changed = aspect != receiverAspect
                 receiverAspect = aspect
-                // The TV's real shape can arrive after the map opened fitted to a
-                // guessed 16:9. Re-fit then, unless the DM has framed it already.
-                if (changed && aspect != null && fitToTv && savedView == null && !viewTouched && !_loading.value) {
+                // The TV can connect, or report its shape, after the map opened
+                // fitted to this tablet. Re-fit to it then, unless the DM has
+                // framed the map already.
+                if (changed && aspect != null && savedView == null && !viewTouched && !_loading.value) {
                     map.value?.let { entity ->
                         view = defaultView(entity)
                         if (!tvFrozen) pushViewport()
                     }
                 }
             }
-        }
-        viewModelScope.launch {
-            app.settings.flow.map { it.fitToTv }.distinctUntilChanged().collect { fitToTv = it }
         }
     }
 
@@ -709,10 +701,11 @@ class MapViewModel(
 
     /**
      * How a map is framed when it has no saved framing, and by "Fit map to
-     * screen": to the TV's box when that setting is on, else to this canvas.
+     * screen": filling the TV's box exactly (see [TvFit]) once a TV is
+     * connected, else this canvas with a little air around it.
      */
     private fun defaultView(entity: MapEntity): ViewState =
-        if (fitToTv) {
+        if (receiverAspect != null) {
             ViewState(entity.imageW / 2f, entity.imageH / 2f, TvFit.halfH(entity.imageW, entity.imageH, tvAspectOnMap))
         } else {
             fitViewFor(entity, dmAspect())
