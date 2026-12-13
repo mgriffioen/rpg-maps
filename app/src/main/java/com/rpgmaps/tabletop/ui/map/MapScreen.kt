@@ -543,9 +543,8 @@ private fun BrushControls(viewModel: MapViewModel) {
         ) {
             Text("Size", style = MaterialTheme.typography.labelLarge)
             Slider(
-                value = viewModel.brushRadiusMapPx,
-                onValueChange = viewModel::updateBrushRadius,
-                valueRange = 15f..400f,
+                value = viewModel.brushSize,
+                onValueChange = viewModel::updateBrushSize,
                 modifier = Modifier.weight(1f),
             )
         }

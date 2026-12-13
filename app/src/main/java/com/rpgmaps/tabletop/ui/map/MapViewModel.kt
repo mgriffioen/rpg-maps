@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.rpgmaps.tabletop.RpgMapsApplication
+import com.rpgmaps.tabletop.data.SavedView
 import com.rpgmaps.tabletop.data.db.MapEntity
 import com.rpgmaps.tabletop.data.AppSettings
 import com.rpgmaps.tabletop.display.protocol.AnimateMessage
@@ -141,8 +142,16 @@ class MapViewModel(
 
     // Private setters so every change goes through updateBrush*, which also
     // persists the value. A bare assignment would silently not be remembered.
-    var brushRadiusMapPx by mutableStateOf(90f)
+    /** Slider position 0..1; the radius follows from the map's size, see [BrushSize]. */
+    var brushSize by mutableStateOf(BrushSize.DEFAULT_POSITION)
         private set
+
+    /** The brush radius on this map, in map pixels. */
+    val brushRadiusMapPx: Float
+        get() {
+            val entity = map.value ?: return 20f
+            return BrushSize.radiusMapPx(brushSize, entity.imageW, entity.imageH)
+        }
     var brushSoftness by mutableStateOf(0.35f)
         private set
 
@@ -430,7 +439,7 @@ class MapViewModel(
             }
 
             val settings = app.settings.flow.first()
-            brushRadiusMapPx = settings.brushRadiusMapPx
+            brushSize = settings.brushSize
             brushSoftness = settings.brushSoftness
             drawColor = settings.drawColor
             drawWidth = settings.drawWidth
@@ -455,7 +464,8 @@ class MapViewModel(
             tvRotationQuarters = settings.rotationQuarters
             mapRotationQuarters = settings.mapRotationQuarters
             animating = settings.animateMaps
-            view = fitViewFor(entity, dmAspect())
+            savedView = app.repository.readView(mapId)
+            view = savedView?.let { restoredView(entity, it) } ?: fitViewFor(entity, dmAspect())
 
             app.repository.markOpened(mapId)
             present(entity)
@@ -514,7 +524,9 @@ class MapViewModel(
         val first = canvasW == 1f && canvasH == 1f
         canvasW = width
         canvasH = height
-        if (first) map.value?.let { view = fitViewFor(it, dmAspect()) }
+        if (first) map.value?.let { entity ->
+            view = savedView?.let { restoredView(entity, it) } ?: fitViewFor(entity, dmAspect())
+        }
     }
 
     /** This canvas's aspect as the map sees it, i.e. after the map turn. */
@@ -631,6 +643,33 @@ class MapViewModel(
             halfH = clampHalfH(next.halfH),
         )
         if (!tvFrozen) pushViewport()
+        scheduleViewSave()
+    }
+
+    /** Where this map was left last time, read on open. Null: open it fitted. */
+    private var savedView: SavedView? = null
+    private var viewSaveJob: Job? = null
+
+    private fun restoredView(entity: MapEntity, saved: SavedView) = ViewState(
+        cx = saved.cx.coerceIn(0f, entity.imageW.toFloat()),
+        cy = saved.cy.coerceIn(0f, entity.imageH.toFloat()),
+        halfH = saved.halfH.coerceIn(MIN_HALF_H, entity.imageH.toFloat()),
+    )
+
+    /** Remembers the framing once the DM stops moving the map, so it reopens here. */
+    private fun scheduleViewSave() {
+        viewSaveJob?.cancel()
+        viewSaveJob = viewModelScope.launch {
+            delay(VIEW_SAVE_DEBOUNCE_MS)
+            saveView()
+        }
+    }
+
+    private suspend fun saveView() {
+        val v = view
+        val saved = SavedView(v.cx, v.cy, v.halfH)
+        savedView = saved
+        app.repository.writeView(mapId, saved)
     }
 
     private fun clampHalfH(value: Float): Float {
@@ -1146,9 +1185,9 @@ class MapViewModel(
     // signature Kotlin generates for the property itself, so declaring both
     // would be a platform declaration clash.
 
-    fun updateBrushRadius(value: Float) {
-        brushRadiusMapPx = value
-        viewModelScope.launch { app.settings.setBrushRadiusMapPx(value) }
+    fun updateBrushSize(value: Float) {
+        brushSize = value.coerceIn(0f, 1f)
+        viewModelScope.launch { app.settings.setBrushSize(brushSize) }
     }
 
     fun updateBrushSoftness(value: Float) {
@@ -1166,6 +1205,11 @@ class MapViewModel(
         fogSaveJob?.cancel()
         drawFlushJob?.cancel()
         drawingsSaveJob?.cancel()
+        viewSaveJob?.cancel()
+        if (!_loading.value && map.value != null) {
+            val v = view
+            app.appScope.launch { app.repository.writeView(mapId, SavedView(v.cx, v.cy, v.halfH)) }
+        }
         // Best effort: the scope is already cancelled, so use the app scope.
         val currentEditor = editor
         if (currentEditor != null) {
@@ -1189,6 +1233,8 @@ class MapViewModel(
         private const val STROKE_FLUSH_MS = 40L
 
         private const val FOG_SAVE_DEBOUNCE_MS = 1_200L
+
+        private const val VIEW_SAVE_DEBOUNCE_MS = 800L
 
         /** ~60 Hz, so the ping animation is smooth under the finger. */
         private const val PING_FRAME_MS = 16L
