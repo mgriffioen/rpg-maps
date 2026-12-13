@@ -548,7 +548,16 @@ class MapViewModel(
         private set
 
     /** The "Fit map to screen" setting, kept current while the map is open. */
-    private var fitToTv = false
+    var fitToTv by mutableStateOf(false)
+        private set
+
+    /** The ⋮ menu's switch: turning it on frames this map to the TV straight away. */
+    fun toggleFitToTv() {
+        fitToTv = !fitToTv
+        val on = fitToTv
+        viewModelScope.launch { app.settings.setFitToTv(on) }
+        if (on) fitToScreen()
+    }
 
     /** Whether the DM has moved the map since it opened; an untouched fit is not saved. */
     private var viewTouched = false

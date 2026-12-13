@@ -20,7 +20,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -83,22 +82,6 @@ fun DisplaySettingsScreen(onBack: () -> Unit) {
                         text = "${status.label}: ${status.detail}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = FontFamily.Monospace,
-                    )
-                }
-            }
-
-            SettingsCard(
-                title = "Fit map to screen",
-                body = "Open maps framed to the TV instead of to this tablet: the whole map, " +
-                    "as large as the TV allows. A map shaped like the TV fills it edge to " +
-                    "edge; a narrower one fills its height. Also what \"Fit map to screen\" " +
-                    "in a map's menu does. A map you've already framed reopens as you left it.",
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Fit maps to the TV", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    Switch(
-                        checked = current.fitToTv,
-                        onCheckedChange = { on -> scope.launch { app.settings.setFitToTv(on) } },
                     )
                 }
             }
