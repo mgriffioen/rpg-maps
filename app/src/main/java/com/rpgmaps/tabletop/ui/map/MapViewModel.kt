@@ -15,6 +15,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.rpgmaps.tabletop.RpgMapsApplication
 import com.rpgmaps.tabletop.data.db.MapEntity
 import com.rpgmaps.tabletop.data.AppSettings
+import com.rpgmaps.tabletop.display.protocol.AnimateMessage
 import com.rpgmaps.tabletop.display.protocol.BlankMessage
 import com.rpgmaps.tabletop.display.protocol.DrawKind
 import com.rpgmaps.tabletop.display.protocol.DrawSetMessage
@@ -235,6 +236,14 @@ class MapViewModel(
     var blanked by mutableStateOf(false)
         private set
 
+    /** Whether this map has an effects bundle; the Animate chip only shows if so. */
+    var hasEffects by mutableStateOf(false)
+        private set
+
+    /** The Animate switch: whether the TV plays the map's effects. */
+    var animating by mutableStateOf(true)
+        private set
+
     var gridEnabled by mutableStateOf(false)
         private set
 
@@ -445,6 +454,7 @@ class MapViewModel(
             gridEnabled = entity.gridEnabled
             tvRotationQuarters = settings.rotationQuarters
             mapRotationQuarters = settings.mapRotationQuarters
+            animating = settings.animateMaps
             view = fitViewFor(entity, dmAspect())
 
             app.repository.markOpened(mapId)
@@ -462,10 +472,13 @@ class MapViewModel(
     private suspend fun present(entity: MapEntity) {
         val bytes = app.repository.readDisplayBytes(mapId) ?: return
         val currentEditor = editor ?: return
+        val effects = app.repository.readEffects(mapId)
+        hasEffects = effects != null
 
         // Seed the hub with this map's framing first: presentMap pushes full
         // state asynchronously and will include whatever viewport is set.
         app.displayHub.setRotation(RotationMessage(playerTotalQuarters))
+        app.displayHub.setAnimate(AnimateMessage(animating))
         pushGrid(entity)
         pushViewport(force = true)
 
@@ -490,6 +503,7 @@ class MapViewModel(
             drawingsProvider = {
                 withContext(Dispatchers.Main) { drawingLayer.visible }
             },
+            effects = effects,
         )
     }
 
@@ -1112,6 +1126,12 @@ class MapViewModel(
                 offsetY = entity.gridOffsetY,
             )
         )
+    }
+
+    fun toggleAnimate() {
+        animating = !animating
+        app.displayHub.setAnimate(AnimateMessage(animating))
+        viewModelScope.launch { app.settings.setAnimateMaps(animating) }
     }
 
     fun toggleBlank() {

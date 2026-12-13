@@ -31,6 +31,17 @@ class DisplayMessageTest {
     }
 
     @Test
+    fun `effects messages have the shape the receiver reads`() {
+        // receiver/index.html: case 'fxurl' / 'fx' / 'anim'.
+        assertEquals("""{"t":"fxurl","imageRevision":3,"url":"/effects?rev=3"}""", encode(EffectsUrl(3, "/effects?rev=3")))
+        assertEquals(
+            """{"t":"fx","imageRevision":3,"index":1,"count":2,"data":"abc"}""",
+            encode(EffectsChunk(3, 1, 2, "abc")),
+        )
+        assertEquals("""{"t":"anim","on":true}""", encode(AnimateMessage(true)))
+    }
+
+    @Test
     fun `every message type round trips`() {
         val messages = listOf(
             MapAnnounced("id", "Cragmaw Hideout", 2048, 1536, 1024, 768, 3),
@@ -54,6 +65,9 @@ class DisplayMessageTest {
             DrawSetMessage(listOf(Drawing(1, DrawKind.OVAL, "#FF000000", 2f, listOf(0f, 0f, 9f, 9f)))),
             ReceiverHello(1920, 1080, "Chromecast"),
             ResyncRequest(4),
+            EffectsUrl(3, "/effects?rev=3"),
+            EffectsChunk(3, 0, 2, "{\"format\":"),
+            AnimateMessage(false),
         )
 
         messages.forEach { original ->

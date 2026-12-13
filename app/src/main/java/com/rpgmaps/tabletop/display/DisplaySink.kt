@@ -41,6 +41,13 @@ interface DisplaySink {
      * decides how to deliver it and may re-deliver on reconnect.
      */
     fun presentImage(revision: Int, bytes: ByteArray, mime: String)
+
+    /**
+     * Makes [bundle] (a `.mapfx` file's bytes) the effects for image
+     * [revision]. Called after [presentImage] and only for a map that has
+     * effects; a new image revision drops the old effects on the receiver.
+     */
+    fun presentEffects(revision: Int, bundle: ByteArray)
 }
 
 data class SinkStatus(

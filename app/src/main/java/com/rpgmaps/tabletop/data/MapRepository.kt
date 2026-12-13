@@ -251,6 +251,49 @@ class MapRepository(private val context: Context) {
         writeAtomically(files.drawings, DisplayJson.encodeToString(drawingsSerializer, drawings).toByteArray())
     }
 
+    // --- effects -----------------------------------------------------------
+
+    /**
+     * Attaches the `.mapfx` bundle at [uri] to a map, replacing any it had.
+     * Returns the check's verdict; nothing is written unless it is [MapEffects.Check.Ok].
+     */
+    suspend fun attachEffects(id: String, uri: Uri): MapEffects.Check = withContext(Dispatchers.IO) {
+        val map = dao.findById(id) ?: return@withContext MapEffects.Check.Problem("That map is no longer in the library.")
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            // Read one byte past the limit, so an oversized file is caught without reading all of it.
+            val buffer = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(64 * 1024)
+            while (buffer.size() <= MapEffects.MAX_BYTES) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                buffer.write(chunk, 0, n)
+            }
+            buffer.toByteArray()
+        } ?: return@withContext MapEffects.Check.Problem("Could not read that file.")
+        val check = MapEffects.check(bytes, map.imageW, map.imageH)
+        if (check is MapEffects.Check.Ok) {
+            val files = MapFiles(context, id)
+            files.ensureDir()
+            writeAtomically(files.effects, bytes)
+        }
+        check
+    }
+
+    suspend fun removeEffects(id: String) = withContext(Dispatchers.IO) {
+        MapFiles(context, id).effects.delete()
+    }
+
+    /** The map's effects bundle, or null for a still map. */
+    suspend fun readEffects(id: String): ByteArray? = withContext(Dispatchers.IO) {
+        val file = MapFiles(context, id).effects
+        if (file.exists()) runCatching { file.readBytes() }.getOrNull() else null
+    }
+
+    /** Which of [ids] have effects attached, for the library's labels and menus. */
+    suspend fun withEffects(ids: List<String>): Set<String> = withContext(Dispatchers.IO) {
+        ids.filterTo(HashSet()) { MapFiles(context, it).effects.exists() }
+    }
+
     /** Temp file and rename, so a dead battery mid-save cannot truncate [target]. */
     private fun writeAtomically(target: File, bytes: ByteArray) {
         val tmp = File(target.parentFile, target.name + ".tmp")

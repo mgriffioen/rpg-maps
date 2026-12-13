@@ -88,10 +88,14 @@ var state = {
   blank: {on: false, text: ''},
   rot: 0,             // quarter-turns clockwise, 0..3
   marks: [],          // [{x, y, at}] in map px; transient, never resynced
-  drawings: []        // [{id, kind, color, width, pts}] in map px, paint order
+  drawings: [],       // [{id, kind, color, width, pts}] in map px, paint order
+  fx: null,           // map effects (MapFx.create), once the bundle has loaded
+  fxRevision: -1,     // the image revision state.fx belongs to
+  animate: true       // the DM's Animate switch
 };
 
 var chunks = {revision: -1, parts: [], have: 0, count: 0, mime: 'image/jpeg'};
+var fxChunks = {revision: -1, parts: [], have: 0};
 
 var stage = document.getElementById('stage');
 var ctx = stage.getContext('2d', {alpha: false});
@@ -300,6 +304,428 @@ function restoreFogFromPng(base64) {
   img.src = 'data:image/png;base64,' + base64;
 }
 
+/* ------------------------- map effects ---------------------------- *
+ * Animation drawn over a still map: firelight, flames, smoke, bobbing lily
+ * pads, ripples, glowing fungus. Arrives as a `.mapfx` bundle (see
+ * docs/ANIMATION.md) and is drawn in map pixels between the map and the fog,
+ * so zoom, pan, rotation, scale-to-life and fog all apply to it unchanged.
+ * The map image itself is never touched.
+ *
+ * Kept to the same ES5 as the rest of this page (first-generation
+ * Chromecasts), and every soft shape is rendered once up front, so a frame
+ * is only a few dozen drawImage calls.
+ * ------------------------------------------------------------------ */
+
+var MapFx = (function () {
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function hash(s) {
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+  // Smooth 1-D value noise in [-1, 1].
+  function makeNoise(seed) {
+    var rnd = mulberry32(seed), tab = [];
+    for (var i = 0; i < 256; i++) tab.push(rnd() * 2 - 1);
+    return function (x) {
+      var i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+      return tab[i & 255] * (1 - u) + tab[(i + 1) & 255] * u;
+    };
+  }
+  function opts(o, defs) {
+    var r = {}, k;
+    for (k in defs) r[k] = defs[k];
+    for (k in o) if (o[k] !== null && o[k] !== undefined) r[k] = o[k];
+    return r;
+  }
+  function newCanvas(w, h) {
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return c;
+  }
+  // A soft round sprite: full colour in the middle, fading to nothing.
+  function softDot(rgb, size, core) {
+    var c = newCanvas(size, size), g = c.getContext('2d'), r = size / 2;
+    var gr = g.createRadialGradient(r, r, 0, r, r, r);
+    gr.addColorStop(0, 'rgba(' + rgb + ',1)');
+    gr.addColorStop(core, 'rgba(' + rgb + ',0.6)');
+    gr.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+  // A smoke puff: lumpy rather than a perfect disc.
+  function puff(size, seed) {
+    var c = newCanvas(size, size), g = c.getContext('2d'), rnd = mulberry32(seed), r = size / 2;
+    for (var i = 0; i < 7; i++) {
+      var a = rnd() * Math.PI * 2, d = rnd() * r * 0.35, rr = r * (0.45 + rnd() * 0.3);
+      var x = r + Math.cos(a) * d, y = r + Math.sin(a) * d;
+      var gr = g.createRadialGradient(x, y, 0, x, y, rr);
+      gr.addColorStop(0, 'rgba(255,255,255,0.35)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, size, size);
+    }
+    return c;
+  }
+
+  // Lily pads (or anything floating) cut out of the map by tools/mapfx.
+  // Each swells to 100..(100+amp)% around its centre on a slow wave, lifts a
+  // little and rocks, with its own shadow appearing beneath as it rises.
+  // Never below 100%, so the pad painted in the map is always covered and
+  // nothing underneath has to be repainted.
+  function floaters(o, atlas) {
+    o = opts(o, {amp: 0.055, period: 4.5, ampBig: 0.018, periodBig: 8, tilt: 1.6, shadow: 0.55,
+      ripples: true, rippleMinRx: 24, rippleLife: 2.6, rippleColor: '205,255,205', rippleAlpha: 0.26});
+    var meta = o.sprites || {}, padsMeta = meta.pads || {}, occluders = meta.occluders || {};
+    var pads = [], rings = [];
+    Object.keys(padsMeta).forEach(function (id) {
+      var p = padsMeta[id];
+      if (!p.pad) return;
+      var rnd = mulberry32(hash(id)), big = p.rx > 100;
+      pads.push({
+        p: p,
+        amp: big ? o.ampBig : o.amp,
+        period: big ? o.periodBig : o.period * (0.75 + rnd() * 0.5),
+        phase: rnd() * Math.PI * 2,
+        phase2: rnd() * Math.PI * 2,
+        tilt: (big ? 0.25 : 1) * o.tilt * (rnd() < 0.5 ? -1 : 1),
+        last: 0, rang: false,
+        ripple: o.ripples && p.rx >= o.rippleMinRx
+      });
+    });
+    function sprite(ctx, e) { ctx.drawImage(atlas, e.sx, e.sy, e.w, e.h, e.x, e.y, e.w, e.h); }
+    return {
+      layer: 20,
+      draw: function (ctx, t) {
+        for (var i = 0; i < pads.length; i++) {
+          var d = pads[i], p = d.p, w = (Math.PI * 2) / d.period;
+          var wave = 0.5 + 0.5 * Math.sin(w * t + d.phase);   // 0 = sunk, 1 = up
+          var k = d.amp * wave;                                // extra scale
+          // A pad that has just settled pushes a ring of water outward.
+          if (d.ripple && d.last > wave && wave < 0.04 && !d.rang) {
+            d.rang = true;
+            rings.push({x: p.cx, y: p.cy, rx: p.rx, ry: p.ry, t0: t});
+          }
+          if (wave > 0.2) d.rang = false;
+          d.last = wave;
+          if (p.shadow) {
+            ctx.globalAlpha = o.shadow * (0.35 + 0.65 * wave);
+            ctx.save();
+            ctx.translate(k * p.rx * 0.5 + 1, k * p.ry * 1.6 + 1);
+            sprite(ctx, p.shadow);
+            ctx.restore();
+          }
+          ctx.globalAlpha = 1;
+          ctx.save();
+          ctx.translate(p.cx, p.cy - k * p.ry * 0.45);
+          ctx.rotate(d.tilt * wave * Math.sin(w * 0.6 * t + d.phase2) * Math.PI / 180);
+          ctx.scale(1 + k, 1 + k * 1.15);
+          ctx.translate(-p.cx, -p.cy);
+          sprite(ctx, p.pad);
+          ctx.restore();
+        }
+        // Ripple rings, flattened to the map's tilted view.
+        ctx.lineWidth = 1.3;
+        for (var j = rings.length - 1; j >= 0; j--) {
+          var r = rings[j], a = (t - r.t0) / o.rippleLife;
+          if (a >= 1 || a < 0) { rings.splice(j, 1); continue; }
+          var grow = 4 + a * (12 + r.rx * 0.35);
+          ctx.strokeStyle = 'rgba(' + o.rippleColor + ',' + (o.rippleAlpha * (1 - a) * (1 - a)).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.ellipse(r.x, r.y + r.ry * 0.08, r.rx + grow, r.ry + grow * 0.62, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        // Art in front of a pad (a rock over its edge) goes back on top.
+        for (var id in occluders) sprite(ctx, occluders[id]);
+        ctx.globalAlpha = 1;
+      }
+    };
+  }
+
+  // Small rings on open water now and then: insects, a fish, a drip.
+  function rippleSpots(o) {
+    o = opts(o, {points: [], every: 2.2, life: 2.2, size: 18, color: '205,255,205', alpha: 0.3});
+    var rnd = mulberry32(hash('spots')), rings = [], next = 0;
+    return {
+      layer: 15,
+      draw: function (ctx, t) {
+        if (!o.points.length) return;
+        if (t >= next || next - t > o.every * 2) {
+          var s = o.points[Math.floor(rnd() * o.points.length)], spread = s[2] || 40;
+          var x = s[0] + (rnd() - 0.5) * spread, y = s[1] + (rnd() - 0.5) * spread * 0.6;
+          rings.push({x: x, y: y, t0: t}, {x: x, y: y, t0: t + 0.35});
+          next = t + o.every * (0.5 + rnd());
+        }
+        ctx.lineWidth = 1.1;
+        for (var i = rings.length - 1; i >= 0; i--) {
+          var r = rings[i], a = (t - r.t0) / o.life;
+          if (a < 0) continue;
+          if (a >= 1) { rings.splice(i, 1); continue; }
+          var rad = 2 + a * o.size;
+          ctx.strokeStyle = 'rgba(' + o.color + ',' + (o.alpha * (1 - a)).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.ellipse(r.x, r.y, rad, rad * 0.6, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    };
+  }
+
+  // A campfire: flickering light on its surroundings (and its reflection),
+  // flame tongues licking up over the painted flames, embers drifting up.
+  // Two layers: the light goes under everything, the flames over the pads.
+  function fire(o) {
+    o = opts(o, {x: 0, y: 0, w: 40, h: 18, lightColor: '255,150,60', lightRadius: 150, lightAlpha: 0.2,
+      reflection: null, flameRate: 55, flameRise: 34, flameSize: 11, flameAlpha: 0.65, emberRate: 4});
+    var key = 'fire' + o.x + ',' + o.y;
+    var noise = makeNoise(hash(key)), rnd = mulberry32(hash(key + 'p'));
+    var light = softDot(o.lightColor, 256, 0.15);
+    var hot = softDot('255,236,170', 32, 0.3), mid = softDot('255,150,40', 32, 0.3), cool = softDot('220,70,15', 32, 0.3);
+    var ember = softDot('255,170,60', 16, 0.35);
+    var flames = [], embers = [], fAcc = 0, eAcc = 0;
+    function flicker(t) { return 0.72 + 0.16 * noise(t * 6.1) + 0.08 * noise(t * 13.7 + 40) + 0.04 * Math.sin(t * 21); }
+    var lightLayer = {
+      layer: 10,
+      draw: function (ctx, t) {
+        var f = flicker(t);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = o.lightAlpha * f;
+        var R = o.lightRadius * (0.96 + 0.06 * f);
+        ctx.drawImage(light, o.x - R, o.y - R * 0.8, R * 2, R * 1.6);
+        var rf = o.reflection;
+        if (rf) {
+          ctx.globalAlpha = Math.max(0, (rf.alpha || 0.2) * (0.6 + 0.6 * (flicker(t + 0.15) - 0.6)));
+          var sx = 1 + 0.08 * noise(t * 2.3 + 9);
+          ctx.drawImage(light, rf.x - rf.w * sx / 2, rf.y - rf.h / 2, rf.w * sx, rf.h);
+        }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    };
+    var flameLayer = {
+      layer: 30,
+      draw: function (ctx, t, dt) {
+        var f = flicker(t), i, p, a;
+        fAcc += dt * o.flameRate * (0.6 + f * 0.6);
+        while (fAcc >= 1) {
+          fAcc -= 1;
+          var ang = rnd() * Math.PI * 2, dd = Math.sqrt(rnd());
+          flames.push({x: o.x + Math.cos(ang) * dd * o.w / 2, y: o.y + 4 + Math.sin(ang) * dd * o.h / 2,
+            vx: (rnd() - 0.5) * 6, vy: -(o.flameRise * (0.7 + rnd() * 0.6)),
+            s: o.flameSize * (0.7 + rnd() * 0.6) * (1.2 - dd * 0.5), life: 0.35 + rnd() * 0.4, age: 0});
+        }
+        eAcc += dt * o.emberRate;
+        while (eAcc >= 1) {
+          eAcc -= 1;
+          embers.push({x: o.x + (rnd() - 0.5) * o.w * 0.6, y: o.y - 2, vx: (rnd() - 0.5) * 10,
+            vy: -(18 + rnd() * 26), ph: rnd() * 6.3, life: 1.4 + rnd() * 1.8, age: 0});
+        }
+        ctx.globalCompositeOperation = 'lighter';
+        for (i = flames.length - 1; i >= 0; i--) {
+          p = flames[i]; p.age += dt; a = p.age / p.life;
+          if (a >= 1) { flames.splice(i, 1); continue; }
+          p.x += p.vx * dt + Math.sin((t + i) * 9) * 0.15;
+          p.y += p.vy * dt;
+          var s = p.s * (1 - a * 0.7);
+          ctx.globalAlpha = o.flameAlpha * (a < 0.15 ? a / 0.15 : 1 - (a - 0.15) / 0.85);
+          ctx.drawImage(a < 0.3 ? hot : a < 0.65 ? mid : cool, p.x - s / 2, p.y - s * 0.7, s, s * 1.4);
+        }
+        for (i = embers.length - 1; i >= 0; i--) {
+          p = embers[i]; p.age += dt; a = p.age / p.life;
+          if (a >= 1) { embers.splice(i, 1); continue; }
+          p.x += (p.vx + Math.sin(t * 3 + p.ph) * 8) * dt;
+          p.y += p.vy * dt;
+          p.vy *= 1 - dt * 0.3;
+          ctx.globalAlpha = (1 - a) * (0.6 + 0.4 * Math.sin(t * 17 + p.ph * 3));
+          ctx.drawImage(ember, p.x - 2, p.y - 2, 4, 4);
+        }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    };
+    return [lightLayer, flameLayer];
+  }
+
+  // Smoke rising, growing and drifting until it fades.
+  function smoke(o) {
+    o = opts(o, {x: 0, y: 0, rise: 120, drift: -26, gust: 10, rate: 2.6, life: 6, size0: 10, size1: 54, alpha: 0.32});
+    var key = 'smoke' + o.x + ',' + o.y;
+    var rnd = mulberry32(hash(key)), noise = makeNoise(hash(key + 'w'));
+    var sprites = [puff(96, 1), puff(96, 2), puff(96, 3)];
+    var puffs = [], acc = 0;
+    function spawn(age) {
+      puffs.push({age: age, sp: sprites[Math.floor(rnd() * 3)], rot: rnd() * 6.3, vr: (rnd() - 0.5) * 0.4,
+        life: o.life * (0.8 + rnd() * 0.4), jx: (rnd() - 0.5) * 6, k: rnd()});
+    }
+    // Start with a column already standing, not an empty sky.
+    for (var n = 0; n < o.rate * o.life; n++) spawn(rnd() * o.life * 0.8);
+    return {
+      layer: 40,
+      draw: function (ctx, t, dt) {
+        acc += dt * o.rate;
+        while (acc >= 1) { acc -= 1; spawn(0); }
+        var wind = o.drift + noise(t * 0.2) * o.gust;
+        for (var i = puffs.length - 1; i >= 0; i--) {
+          var p = puffs[i];
+          p.age += dt;
+          var a = p.age / p.life;
+          if (a >= 1) { puffs.splice(i, 1); continue; }
+          var y = o.y - a * o.rise;
+          var x = o.x + p.jx + wind * a * a + Math.sin(a * 5 + p.k * 6) * 3 * a;
+          var s = o.size0 + (o.size1 - o.size0) * Math.sqrt(a);
+          ctx.globalAlpha = o.alpha * (a < 0.12 ? a / 0.12 : Math.pow(1 - (a - 0.12) / 0.88, 1.6));
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(p.rot + p.vr * p.age);
+          ctx.drawImage(p.sp, -s / 2, -s / 2, s, s);
+          ctx.restore();
+        }
+        ctx.globalAlpha = 1;
+      }
+    };
+  }
+
+  // Soft pulsing glows: fungus, crystals, runes.
+  function glows(o) {
+    o = opts(o, {color: '110,255,190', radius: 38, period: 4, min: 0.06, max: 0.24, points: []});
+    var sprite = softDot(o.color, 128, 0.2), rnd = mulberry32(hash('glow' + o.color));
+    var pts = o.points.map(function (p) {
+      return {x: p[0], y: p[1], r: p[2] || o.radius, ph: rnd() * 6.3, per: o.period * (0.7 + rnd() * 0.6)};
+    });
+    return {
+      layer: 50,
+      draw: function (ctx, t) {
+        ctx.globalCompositeOperation = 'lighter';
+        for (var i = 0; i < pts.length; i++) {
+          var p = pts[i], k = 0.5 + 0.5 * Math.sin((t / p.per) * Math.PI * 2 + p.ph);
+          ctx.globalAlpha = o.min + (o.max - o.min) * k;
+          var r = p.r * (0.92 + 0.12 * k);
+          ctx.drawImage(sprite, p.x - r, p.y - r, r * 2, r * 2);
+        }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    };
+  }
+
+  /**
+   * Builds a drawable from a parsed bundle and its decoded atlas (or null
+   * when the bundle has none). An effect that fails to build is skipped
+   * rather than taking the others with it.
+   */
+  function create(bundle, atlas) {
+    var layers = [];
+    (bundle.effects || []).forEach(function (e) {
+      if (!e || e.off) return;
+      try {
+        if (e.type === 'floaters') { if (atlas) layers.push(floaters(e, atlas)); }
+        else if (e.type === 'ripples') layers.push(rippleSpots(e));
+        else if (e.type === 'fire') layers.push.apply(layers, fire(e));
+        else if (e.type === 'smoke') layers.push(smoke(e));
+        else if (e.type === 'glows') layers.push(glows(e));
+      } catch (err) {
+        if (window.console) console.warn('map effect "' + e.type + '" skipped', err);
+      }
+    });
+    layers.sort(function (a, b) { return a.layer - b.layer; });
+    var last = null;
+    return {
+      w: bundle.map.w,
+      h: bundle.map.h,
+      draw: function (ctx, t) {
+        // Clamp the step so a stall or a hidden tab doesn't release a burst
+        // of particles all at once.
+        var dt = last === null ? 0 : Math.min(0.1, Math.max(0, t - last));
+        last = t;
+        for (var i = 0; i < layers.length; i++) layers[i].draw(ctx, t, dt);
+      }
+    };
+  }
+
+  return {create: create};
+})();
+
+/**
+ * Turns bundle text into state.fx once its atlas has decoded, unless the DM
+ * has moved on to another map in the meantime.
+ */
+function loadFx(text, revision) {
+  var bundle;
+  try { bundle = JSON.parse(text); } catch (e) { return; }
+  if (!bundle || !bundle.map || !bundle.map.w || !bundle.map.h || !bundle.effects) return;
+  state.fxRevision = revision;
+  function ready(atlas) {
+    if (state.fxRevision !== revision) return;
+    try { state.fx = MapFx.create(bundle, atlas); } catch (e) { state.fx = null; }
+  }
+  if (!bundle.atlas) { ready(null); return; }
+  var img = new Image();
+  img.onload = function () { ready(img); };
+  img.onerror = function () { ready(null); };
+  img.src = bundle.atlas;
+}
+
+function resetFx(revision) {
+  state.fx = null;
+  state.fxRevision = -1;
+  fxChunks = {revision: revision, parts: [], have: 0};
+}
+
+function acceptFxChunk(msg) {
+  if (state.map && msg.imageRevision !== state.map.imageRevision) return;
+  if (state.fxRevision === msg.imageRevision) return; // already have it
+  if (fxChunks.revision !== msg.imageRevision) fxChunks = {revision: msg.imageRevision, parts: [], have: 0};
+  if (fxChunks.parts[msg.index] === undefined) fxChunks.have++;
+  fxChunks.parts[msg.index] = msg.data;
+  if (fxChunks.have === msg.count) {
+    var text = fxChunks.parts.join('');
+    fxChunks = {revision: -1, parts: [], have: 0};
+    loadFx(text, msg.imageRevision);
+  }
+}
+
+function fetchFx(url, revision) {
+  if (state.fxRevision === revision) return; // a resync re-sends the address
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', url);
+  xhr.onload = function () {
+    if (xhr.status === 200 && state.map && state.map.imageRevision === revision) loadFx(xhr.responseText, revision);
+  };
+  xhr.send();
+}
+
+/**
+ * Draws the effects in map pixels. Never lets an effect's failure reach the
+ * caller: the fog is drawn after this, and a throw here would skip it and
+ * show the players the whole map.
+ */
+function drawFx() {
+  var fx = state.fx;
+  if (!fx || !state.animate) return;
+  ctx.save();
+  try {
+    // A bundle is made against the original image; the display render may
+    // have been downscaled on import.
+    ctx.scale(state.map.imageW / fx.w, state.map.imageH / fx.h);
+    fx.draw(ctx, (window.performance ? performance.now() : Date.now()) / 1000);
+  } catch (e) {
+    if (window.console) console.warn('map effects stopped', e);
+    state.fx = null;
+  } finally {
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+}
+
 /* --------------------------- messages ----------------------------- */
 
 function handle(msg) {
@@ -316,6 +742,7 @@ function handle(msg) {
       if (msg.imageRevision !== state.imageRevision) {
         state.image = null;
         resetChunks(msg.imageRevision);
+        resetFx(msg.imageRevision);
       }
       idleHint.textContent = 'Loading ' + (msg.name || 'map') + '…';
       break;
@@ -326,6 +753,20 @@ function handle(msg) {
 
     case 'img':
       acceptChunk(msg);
+      break;
+
+    // Map effects: the bundle arrives like the image does, as an address on
+    // the local network or in slices over Cast.
+    case 'fxurl':
+      fetchFx(msg.url, msg.imageRevision);
+      break;
+
+    case 'fx':
+      acceptFxChunk(msg);
+      break;
+
+    case 'anim':
+      state.animate = !!msg.on;
       break;
 
     case 'view':
@@ -506,6 +947,9 @@ function draw() {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'medium';
   ctx.drawImage(state.image, 0, 0, state.map.imageW, state.map.imageH);
+
+  // Effects sit on the map and under the grid and fog, like part of the art.
+  drawFx();
 
   if (state.grid.enabled && state.grid.pxPerSquare > 2) {
     drawGrid(scale);
@@ -917,7 +1361,11 @@ requestAnimationFrame(frameLoop);
 
 // A Chromecast always identifies itself with "CrKey". `?mode=cast` is an
 // escape hatch for testing the Cast path in a desktop browser.
-if (/CrKey/.test(navigator.userAgent) || /[?&]mode=cast\b/.test(location.search)) {
+// `?mode=preview` starts no transport at all, for tools/mapfx/preview.html,
+// which drives the page through window.__rpgmaps.handle.
+if (/[?&]mode=preview\b/.test(location.search)) {
+  setStatus('preview', true);
+} else if (/CrKey/.test(navigator.userAgent) || /[?&]mode=cast\b/.test(location.search)) {
   startCastTransport();
 } else {
   startSocketTransport();

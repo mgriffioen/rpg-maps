@@ -385,6 +385,17 @@ private fun MapControlBar(viewModel: MapViewModel) {
                         label = { Text(if (viewModel.blanked) "TV hidden" else "Hide TV") },
                     )
                 }
+                // Only for a map with an effects bundle attached. Remembered
+                // for every map: a TV too slow to animate one is slow for all.
+                if (viewModel.hasEffects) {
+                    BarItem {
+                        FilterChip(
+                            selected = viewModel.animating,
+                            onClick = viewModel::toggleAnimate,
+                            label = { Text(if (viewModel.animating) "Animated" else "Still") },
+                        )
+                    }
+                }
             }
 
             // Row two: which way the table is facing, which way the map faces
