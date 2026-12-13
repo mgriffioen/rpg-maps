@@ -623,7 +623,7 @@ var MapFx = (function () {
   // strokes, batched by brightness, so a long river stays cheap.
   function flow(o) {
     o = opts(o, {paths: [], width: 40, speed: 45, foam: 1, density: 1, streak: 0.22,
-      color: '235,250,255', alpha: 0.42, glints: 0.18, lineWidth: 1.4});
+      color: '235,250,255', alpha: 0.42, glints: 0.18, lineWidth: 1.4, soft: 1});
     var BUCKETS = 6, rnd = mulberry32(hash('flow' + JSON.stringify(o.paths).length));
     var paths = [], parts = [];
     o.paths.forEach(function (raw) {
@@ -675,6 +675,13 @@ var MapFx = (function () {
     }
     var r = {}, lines = [], dots = [];
     for (var b = 0; b < BUCKETS; b++) lines.push([]);
+    // [line width, share of alpha] per stroke pass; soft 0 is one crisp line.
+    var sf = Math.max(0, o.soft), lw = o.lineWidth;
+    var glint = sf > 0 ? softDot('255,255,255', 16, 0.3) : newCanvas(1, 1);
+    if (!(sf > 0)) { var gg = glint.getContext('2d'); gg.fillStyle = '#fff'; gg.fillRect(0, 0, 1, 1); }
+    var passes = sf > 0
+      ? [[lw * (1 + 2.6 * sf), 0.2], [lw * (1 + 1.1 * sf), 0.35], [lw * Math.max(0.6, 1 - 0.3 * sf), 0.7]]
+      : [[lw, 1]];
     return {
       layer: 12,
       draw: function (ctx, t, dt) {
@@ -708,20 +715,24 @@ var MapFx = (function () {
           lines[j].push(x - r.tx * L * 0.5, y - r.ty * L * 0.5, x + r.tx * L * 0.5, y + r.ty * L * 0.5);
         }
         ctx.lineCap = 'round';
-        ctx.lineWidth = o.lineWidth;
         ctx.strokeStyle = 'rgb(' + o.color + ')';
         for (b = 0; b < BUCKETS; b++) {
           var L2 = lines[b];
           if (!L2.length) continue;
-          ctx.globalAlpha = o.alpha * (b + 1) / BUCKETS;
           ctx.beginPath();
           for (i = 0; i < L2.length; i += 4) { ctx.moveTo(L2[i], L2[i + 1]); ctx.lineTo(L2[i + 2], L2[i + 3]); }
-          ctx.stroke();
+          // The same strokes again, wide and faint to narrow and bright, for
+          // a soft edge without a blur filter.
+          for (j = 0; j < passes.length; j++) {
+            ctx.lineWidth = passes[j][0];
+            ctx.globalAlpha = o.alpha * (b + 1) / BUCKETS * passes[j][1];
+            ctx.stroke();
+          }
         }
-        ctx.fillStyle = '#fff';
+        var gs = 2 + 3 * sf;
         for (i = 0; i < dots.length; i += 3) {
           ctx.globalAlpha = Math.min(1, dots[i + 2] * 0.9);
-          ctx.fillRect(dots[i] - 1, dots[i + 1] - 1, 2, 2);
+          ctx.drawImage(glint, dots[i] - gs / 2, dots[i + 1] - gs / 2, gs, gs);
         }
         ctx.globalAlpha = 1;
       }
