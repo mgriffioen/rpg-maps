@@ -87,6 +87,12 @@ class DrawingLayer(initial: List<Drawing> = emptyList()) {
      * or, for a shape, its new corners.
      */
     fun flush(): DisplayMessage? {
+        editOriginal?.let { original ->
+            if (!editDirty) return null
+            editDirty = false
+            editSent = true
+            return items.firstOrNull { it.id == original.id }?.let { DrawUpsertMessage(it) }
+        }
         val current = active ?: return null
         if (!activeDirty) return null
         activeDirty = false
@@ -144,6 +150,79 @@ class DrawingLayer(initial: List<Drawing> = emptyList()) {
         DrawKind.ARROW -> hypot(d.pts[2] - d.pts[0], d.pts[3] - d.pts[1]) >= MIN_SHAPE_PX
         DrawKind.RECT, DrawKind.OVAL ->
             abs(d.pts[2] - d.pts[0]) >= MIN_SHAPE_PX && abs(d.pts[3] - d.pts[1]) >= MIN_SHAPE_PX
+    }
+
+    // --- moving and resizing -------------------------------------------
+
+    /** The drawing under the finger as it was before the edit, while one is open. */
+    private var editOriginal: Drawing? = null
+
+    /** [items] before the edit: the undo snapshot, if the edit changes anything. */
+    private var editBase: List<Drawing> = emptyList()
+    private var editDirty = false
+    private var editSent = false
+
+    /** The topmost drawing within [tolerance] of ([x], [y]), or null. */
+    fun hitTest(x: Float, y: Float, tolerance: Float): Drawing? =
+        items.lastOrNull { it.isHit(x, y, tolerance) }
+
+    /** Opens a move or resize of drawing [id]. False if there is no such drawing. */
+    fun beginEdit(id: Long): Boolean {
+        val original = items.firstOrNull { it.id == id } ?: return false
+        editOriginal = original
+        editBase = items
+        editDirty = false
+        editSent = false
+        return true
+    }
+
+    /**
+     * Replaces the drawing being edited with [change] applied to how it was
+     * when the edit began -- not to its current state -- so a gesture can be
+     * re-evaluated from scratch at every finger position.
+     */
+    fun updateEdit(change: (Drawing) -> Drawing) {
+        val original = editOriginal ?: return
+        val updated = change(original).copy(id = original.id)
+        items = items.map { if (it.id == original.id) updated else it }
+        editDirty = true
+    }
+
+    /** How an edit ended: what to send, and whether it made an undo step. */
+    data class EditResult(val message: DisplayMessage?, val changed: Boolean)
+
+    /**
+     * Closes the edit as one undo step -- or as none, if the drawing ended up
+     * where it started. Either way receivers get the final copy if they were
+     * shown any other.
+     */
+    fun commitEdit(): EditResult {
+        val original = editOriginal ?: return EditResult(null, false)
+        val base = editBase
+        val wasSent = editSent
+        clearEdit()
+        val current = items.firstOrNull { it.id == original.id } ?: return EditResult(null, false)
+        if (current == original) {
+            return EditResult(if (wasSent) DrawUpsertMessage(current) else null, false)
+        }
+        pushUndoSnapshot(base)
+        return EditResult(DrawUpsertMessage(current), true)
+    }
+
+    /** Abandons the edit, putting the drawing back where it was. */
+    fun cancelEdit(): DisplayMessage? {
+        val original = editOriginal ?: return null
+        val wasSent = editSent
+        items = editBase
+        clearEdit()
+        return if (wasSent) DrawUpsertMessage(original) else null
+    }
+
+    private fun clearEdit() {
+        editOriginal = null
+        editBase = emptyList()
+        editDirty = false
+        editSent = false
     }
 
     // --- erasing --------------------------------------------------------
@@ -212,8 +291,8 @@ class DrawingLayer(initial: List<Drawing> = emptyList()) {
         redoStack.clear()
     }
 
-    private fun pushUndoSnapshot() {
-        undoStack.addLast(items)
+    private fun pushUndoSnapshot(snapshot: List<Drawing> = items) {
+        undoStack.addLast(snapshot)
         while (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
         redoStack.clear()
     }

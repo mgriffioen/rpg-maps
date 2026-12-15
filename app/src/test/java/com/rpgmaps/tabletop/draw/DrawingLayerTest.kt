@@ -158,4 +158,63 @@ class DrawingLayerTest {
         layer.commit()
         assertFalse(layer.canRedo)
     }
+
+    // --- moving and resizing ----------------------------------------------
+
+    @Test
+    fun `a move streams while dragging and is one undo step`() {
+        val layer = layerWithLine()
+        val id = layer.items.single().id
+        assertTrue(layer.beginEdit(id))
+        layer.updateEdit { it.translated(5f, 0f) }
+        layer.updateEdit { it.translated(10f, 0f) } // from the original, not cumulative
+
+        val streamed = layer.flush() as DrawUpsertMessage
+        assertEquals(listOf(10f, 0f, 110f, 0f), streamed.item.pts)
+
+        val result = layer.commitEdit()
+        assertTrue(result.changed)
+        assertEquals(id, (result.message as DrawUpsertMessage).item.id)
+
+        assertTrue(layer.undo())
+        assertEquals(listOf(0f, 0f, 100f, 0f), layer.items.single().pts)
+        assertTrue(layer.redo())
+        assertEquals(listOf(10f, 0f, 110f, 0f), layer.items.single().pts)
+    }
+
+    @Test
+    fun `an edit that ends where it began makes no undo step`() {
+        val layer = layerWithLine()
+        layer.beginEdit(layer.items.single().id)
+        layer.updateEdit { it.translated(10f, 0f) }
+        layer.flush()
+        layer.updateEdit { it }
+        val result = layer.commitEdit()
+        assertFalse(result.changed)
+        assertNotNull("receivers saw it moved, so they get it back", result.message)
+        // The only undo step left is the line being drawn in the first place.
+        assertTrue(layer.undo())
+        assertTrue(layer.items.isEmpty())
+    }
+
+    @Test
+    fun `a cancelled edit puts the drawing back`() {
+        val layer = layerWithLine()
+        layer.beginEdit(layer.items.single().id)
+        layer.updateEdit { it.translated(10f, 10f) }
+        layer.flush()
+        val restore = layer.cancelEdit() as DrawUpsertMessage
+        assertEquals(listOf(0f, 0f, 100f, 0f), restore.item.pts)
+        assertEquals(listOf(0f, 0f, 100f, 0f), layer.items.single().pts)
+    }
+
+    @Test
+    fun `hit testing picks the topmost drawing`() {
+        val layer = layerWithLine()
+        layer.begin(DrawKind.PEN, red, 4f, 0f, 0f)
+        layer.extend(100f, 0f)
+        layer.commit()
+        assertEquals(layer.items.last().id, layer.hitTest(50f, 0f, 2f)?.id)
+        assertNull(layer.hitTest(50f, 50f, 2f))
+    }
 }

@@ -42,8 +42,9 @@ middle of the table as the battle map.
 - **Ping.** Someone asks "where's the door?" — tap the map and a pink marker
   pulses there on the players' screen for a couple of seconds, over the fog.
 - **Draw.** Freehand pen, rectangles, ovals and arrows in seven colours, drawn
-  live onto the players' screen over the fog. An eraser removes a whole line
-  or shape with one swipe; undo and redo cover drawings and fog together.
+  live onto the players' screen over the fog. Select picks up a drawing to
+  move it, or to resize it by a corner of its frame. An eraser removes a whole
+  line or shape with one swipe; undo and redo cover drawings and fog together.
   Drawings are saved per map.
 - **Animated maps.** Attach a `.mapfx` effects file to a map and its
   campfire flickers, smoke drifts and lily pads bob on the TV, under the fog
