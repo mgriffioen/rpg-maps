@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.HighlightAlt
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PanoramaFishEye
@@ -594,7 +595,9 @@ private fun BrushControls(viewModel: MapViewModel) {
  */
 @Composable
 private fun DrawControls(viewModel: MapViewModel) {
-    val erasing = viewModel.drawTool == DrawTool.ERASER
+    // Neither the eraser nor select puts anything down, so neither has a
+    // colour or width to choose.
+    val placing = viewModel.drawTool.kind != null
 
     Column(
         Modifier.fillMaxWidth(),
@@ -616,7 +619,16 @@ private fun DrawControls(viewModel: MapViewModel) {
             }
         }
 
-        if (!erasing) {
+        if (viewModel.drawTool == DrawTool.SELECT) {
+            Text(
+                "Tap a drawing to select it. Drag it to move; drag a corner to resize.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+
+        if (placing) {
             ControlRow {
                 DRAW_COLORS.forEach { (argb, name) ->
                     BarItem {
@@ -669,6 +681,7 @@ private fun ColorSwatch(argb: String, name: String, selected: Boolean, onClick: 
 private data class DrawToolOption(val tool: DrawTool, val label: String, val icon: ImageVector)
 
 private val DRAW_TOOLS = listOf(
+    DrawToolOption(DrawTool.SELECT, "Select", Icons.Default.HighlightAlt),
     DrawToolOption(DrawTool.PEN, "Pen", Icons.Default.Gesture),
     DrawToolOption(DrawTool.RECT, "Rectangle", Icons.Default.CropSquare),
     DrawToolOption(DrawTool.OVAL, "Oval", Icons.Default.PanoramaFishEye),

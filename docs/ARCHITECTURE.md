@@ -193,6 +193,14 @@ the fog. Three things fall out of that:
   shafts, which nobody wants on a battle map.
 - **Lines stay crisp at any zoom.** Both renderers stroke the geometry at the
   current transform instead of scaling a raster.
+- **Drawings can be picked up again.** The select tool frames one drawing by
+  the box around its points; dragging the body moves it and dragging a corner
+  scales every point about the opposite corner, each axis on its own (stroke
+  width stays as drawn). Each frame of the gesture is recomputed from the
+  drawing as it was at touch-down, so a resize can pass through zero and back
+  unharmed, and the whole gesture is one undo step. The TV follows through the
+  same `draw` upsert as a shape being dragged out; selection itself is the
+  DM's alone and never goes on the wire.
 - **Undo is a snapshot of the list.** The lists are immutable and share their
   items, so a snapshot is one array of references (`DrawingLayer`).
 

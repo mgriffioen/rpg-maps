@@ -31,6 +31,9 @@ import com.rpgmaps.tabletop.display.protocol.MarkMessage
 import com.rpgmaps.tabletop.display.protocol.RotationMessage
 import com.rpgmaps.tabletop.display.protocol.ViewportMessage
 import com.rpgmaps.tabletop.draw.DrawingLayer
+import com.rpgmaps.tabletop.draw.Grip
+import com.rpgmaps.tabletop.draw.dragged
+import com.rpgmaps.tabletop.draw.gripAt
 import com.rpgmaps.tabletop.fog.FogEditor
 import com.rpgmaps.tabletop.fog.FogMask
 import com.rpgmaps.tabletop.ui.library.application
@@ -64,8 +67,12 @@ val MapTool.editsFog: Boolean
 val MapTool.usesFinger: Boolean
     get() = editsFog || this == MapTool.DRAW
 
-/** What the Draw tool puts down. [kind] is null for the eraser, which draws nothing. */
+/**
+ * What the Draw tool does. [kind] is what it puts down -- null for the eraser
+ * and for select, which move and remove what is already there.
+ */
 enum class DrawTool(val kind: DrawKind?) {
+    SELECT(null),
     PEN(DrawKind.PEN),
     RECT(DrawKind.RECT),
     OVAL(DrawKind.OVAL),
@@ -78,6 +85,15 @@ enum class DrawTool(val kind: DrawKind?) {
  * In screen pixels so it feels the same size under the finger at any zoom.
  */
 const val ERASER_RADIUS_PX: Float = 22f
+
+/**
+ * Screen-pixel sizes for the select tool's frame, so it handles the same at
+ * any zoom: the gap between a drawing and its frame, the drawn radius of a
+ * corner handle, and how near a finger has to land to take hold of one.
+ */
+const val SELECTION_PAD_PX: Float = 10f
+const val SELECTION_HANDLE_RADIUS_PX: Float = 9f
+const val SELECTION_HANDLE_REACH_PX: Float = 32f
 
 /**
  * A ping still animating on the DM's canvas.
@@ -211,10 +227,22 @@ class MapViewModel(
     var eraserAt by mutableStateOf<Pair<Float, Float>?>(null)
         private set
 
+    /** The drawing the select tool has picked, by id so it survives edits. */
+    var selectedDrawingId by mutableStateOf<Long?>(null)
+        private set
+
+    /**
+     * The selected drawing as it is now, or null -- also once undo or the
+     * eraser has taken it away. Only meaningful with the select tool.
+     */
+    val selectedDrawing: Drawing?
+        get() = selectedDrawingId?.let { id -> drawings.firstOrNull { it.id == id } }
+
     // update*, not set*: see updateFogShape.
     fun updateDrawTool(value: DrawTool) {
         cancelDraw()
         drawTool = value
+        if (value != DrawTool.SELECT) selectedDrawingId = null
     }
 
     fun updateDrawColor(value: String) {
@@ -910,22 +938,68 @@ class MapViewModel(
 
     // --- drawing --------------------------------------------------------
 
-    /** Opens a line, shape or arrow -- or an erase -- under the finger. */
-    fun beginDraw(screenX: Float, screenY: Float) {
-        if (tool != MapTool.DRAW) return
+    /**
+     * Opens a line, shape or arrow -- or an erase, a move or a resize -- under
+     * the finger. False when the finger landed on nothing the select tool can
+     * take hold of: that gesture is the canvas's to pan with.
+     */
+    fun beginDraw(screenX: Float, screenY: Float): Boolean {
+        if (tool != MapTool.DRAW) return false
+        if (drawTool == DrawTool.SELECT) return beginSelectDrag(screenX, screenY)
         val kind = drawTool.kind
         if (kind == null) {
             drawingLayer.beginErase()
             eraseAt(screenX, screenY)
-            return
+            return true
         }
         val (mx, my) = screenToMap(screenX, screenY)
         drawingLayer.begin(kind, drawColor, drawWidth / scale(), mx, my)
         refreshDrawings()
         startDrawFlushing()
+        return true
+    }
+
+    /** What the finger holds of the selected drawing, while moving or resizing it. */
+    private var editGrip: Grip? = null
+
+    /** Where, in map pixels, the finger took hold. */
+    private var editFrom: Pair<Float, Float> = 0f to 0f
+
+    /**
+     * A handle or the body of the selected drawing takes priority, so a
+     * drawing on top of another can still be dragged by its frame. Otherwise
+     * the topmost line under the finger is selected and moved straight away;
+     * a touch on empty map drops the selection.
+     */
+    private fun beginSelectDrag(screenX: Float, screenY: Float): Boolean {
+        val (mx, my) = screenToMap(screenX, screenY)
+        val s = scale()
+        val grip = drawingLayer.items.firstOrNull { it.id == selectedDrawingId }
+            ?.gripAt(mx, my, pad = SELECTION_PAD_PX / s, reach = SELECTION_HANDLE_REACH_PX / s)
+            ?: drawingLayer.hitTest(mx, my, ERASER_RADIUS_PX / s)?.let { hit ->
+                selectedDrawingId = hit.id
+                Grip.MOVE
+            }
+        val id = selectedDrawingId
+        if (grip == null || id == null || !drawingLayer.beginEdit(id)) {
+            selectedDrawingId = null
+            return false
+        }
+        editGrip = grip
+        editFrom = mx to my
+        startDrawFlushing()
+        return true
     }
 
     fun updateDraw(screenX: Float, screenY: Float) {
+        editGrip?.let { grip ->
+            val (mx, my) = screenToMap(screenX, screenY)
+            val (fromX, fromY) = editFrom
+            val minSize = MIN_RESIZE_PX / scale()
+            drawingLayer.updateEdit { it.dragged(grip, mx - fromX, my - fromY, minSize) }
+            refreshDrawings()
+            return
+        }
         if (drawTool == DrawTool.ERASER) {
             eraseAt(screenX, screenY)
             return
@@ -938,6 +1012,14 @@ class MapViewModel(
     /** Commits what the finger drew, or closes the erase, as one undo step. */
     fun endDraw() {
         stopDrawFlushing()
+        if (editGrip != null) {
+            editGrip = null
+            val result = drawingLayer.commitEdit()
+            result.message?.let { app.displayHub.sendDrawing(it) }
+            refreshDrawings()
+            if (result.changed) drawingsEdited()
+            return
+        }
         if (eraserAt != null || drawTool == DrawTool.ERASER) {
             eraserAt = null
             if (drawingLayer.endErase()) drawingsEdited()
@@ -952,6 +1034,10 @@ class MapViewModel(
     /** Abandons a half-drawn shape, e.g. when a second finger starts a pinch. */
     fun cancelDraw() {
         stopDrawFlushing()
+        if (editGrip != null) {
+            editGrip = null
+            drawingLayer.cancelEdit()?.let { app.displayHub.sendDrawing(it) }
+        }
         eraserAt = null
         if (drawingLayer.endErase()) drawingsEdited()
         drawingLayer.cancel()?.let { app.displayHub.sendDrawing(it) }
@@ -1273,6 +1359,9 @@ class MapViewModel(
          * resting finger.
          */
         private const val PEN_MIN_STEP_PX = 1.5f
+
+        /** In screen pixels: how small a resize can squash a drawing. */
+        private const val MIN_RESIZE_PX = 12f
 
         /** Room for both layers' full histories, 30 fog + 50 drawing steps. */
         private const val MAX_UNDO_ORDER = 100

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -37,6 +38,7 @@ import com.rpgmaps.tabletop.display.protocol.MARK_FADE_TAIL
 import com.rpgmaps.tabletop.display.protocol.MARK_PULSES
 import com.rpgmaps.tabletop.display.protocol.MARK_RADIUS_FRACTION
 import com.rpgmaps.tabletop.draw.arrowHead
+import com.rpgmaps.tabletop.draw.selectionFrame
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 
@@ -144,6 +146,17 @@ fun MapCanvas(
                 // table something, and one hidden by the mask would look like
                 // the pen had failed. The TV draws them in the same place.
                 viewModel.drawings.forEach { drawDrawing(it) }
+
+                if (viewModel.tool == MapTool.DRAW && viewModel.drawTool == DrawTool.SELECT) {
+                    viewModel.selectedDrawing?.let { selected ->
+                        drawSelection(
+                            drawing = selected,
+                            pad = SELECTION_PAD_PX / scale,
+                            strokeWidth = 1.5f / scale,
+                            handleRadius = SELECTION_HANDLE_RADIUS_PX / scale,
+                        )
+                    }
+                }
 
                 viewModel.eraserAt?.let { (x, y) ->
                     drawCircle(
@@ -352,6 +365,35 @@ private fun DrawScope.drawDrawing(d: Drawing) {
     }
 }
 
+/**
+ * The select tool's frame: a dashed box around the drawing with a handle at
+ * each corner. Light on dark, so it reads over any map art and any line
+ * colour. Only the DM sees it -- the TV never hears about selection.
+ */
+private fun DrawScope.drawSelection(
+    drawing: Drawing,
+    pad: Float,
+    strokeWidth: Float,
+    handleRadius: Float,
+) {
+    val frame = drawing.selectionFrame(pad) ?: return
+    val topLeft = Offset(frame.left, frame.top)
+    val size = Size(frame.width, frame.height)
+    val dash = PathEffect.dashPathEffect(floatArrayOf(6f * strokeWidth, 4f * strokeWidth))
+    drawRect(SELECTION_SHADOW, topLeft, size, style = Stroke(width = strokeWidth * 3f))
+    drawRect(Color.White, topLeft, size, style = Stroke(width = strokeWidth, pathEffect = dash))
+    listOf(
+        Offset(frame.left, frame.top),
+        Offset(frame.right, frame.top),
+        Offset(frame.left, frame.bottom),
+        Offset(frame.right, frame.bottom),
+    ).forEach { corner ->
+        drawCircle(SELECTION_SHADOW, radius = handleRadius + strokeWidth, center = corner)
+        drawCircle(Color.White, radius = handleRadius, center = corner)
+        drawCircle(SELECTION_ACCENT, radius = handleRadius * 0.45f, center = corner)
+    }
+}
+
 /** `#AARRGGBB` or `#RRGGBB`; anything unreadable falls back to the default red. */
 internal fun parseArgb(value: String): Color =
     runCatching { Color(android.graphics.Color.parseColor(value)) }
@@ -414,9 +456,9 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.handleMa
             viewModel.startStroke(down.position.x, down.position.y)
             down.consume()
         } else if (viewModel.tool == MapTool.DRAW) {
-            drawing = true
-            viewModel.beginDraw(down.position.x, down.position.y)
-            down.consume()
+            // The select tool declines a touch on empty map, which then pans.
+            drawing = viewModel.beginDraw(down.position.x, down.position.y)
+            if (drawing) down.consume()
         }
 
         while (true) {
@@ -437,9 +479,10 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.handleMa
                     shaping = false
                 }
                 // Same for a drawing: a pen line is kept, like a fog stroke,
-                // but a half-dragged shape or arrow is dropped.
+                // and so is a move or resize, but a half-dragged shape or
+                // arrow is dropped.
                 if (drawing) {
-                    if (viewModel.drawTool == DrawTool.PEN || viewModel.drawTool == DrawTool.ERASER) {
+                    if (viewModel.drawTool.kind == null || viewModel.drawTool == DrawTool.PEN) {
                         viewModel.endDraw()
                     } else {
                         viewModel.cancelDraw()
@@ -506,6 +549,9 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.handleMa
         }
     }
 }
+
+private val SELECTION_SHADOW = Color(0x99000000)
+private val SELECTION_ACCENT = Color(0xFF3D7BFF)
 
 /** Warm pink: reads as a deliberate mark against dungeon greys and greens. */
 private val PING_COLOR = Color(0xFFFF2D6F)

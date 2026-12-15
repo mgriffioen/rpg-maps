@@ -64,4 +64,55 @@ class DrawingGeometryTest {
         assertNull(arrowHead(3f, 3f, 3f, 3f, 5f))
         assertNotNull(arrowHead(3f, 3f, 4f, 3f, 5f))
     }
+
+    // --- select, move, resize --------------------------------------------
+
+    @Test
+    fun `bounds cover every point of a pen line`() {
+        val line = drawing(DrawKind.PEN, 10f, 50f, 40f, 20f, 25f, 80f)
+        assertEquals(DrawingBounds(10f, 20f, 40f, 80f), line.bounds())
+    }
+
+    @Test
+    fun `a corner of the frame grips that corner and the inside grips the body`() {
+        // Frame is the box grown by width/2 (2) + pad (8): -10..110 by -10..60.
+        val rect = drawing(DrawKind.RECT, 0f, 0f, 100f, 50f)
+        assertEquals(Grip.TOP_LEFT, rect.gripAt(-8f, -9f, pad = 8f, reach = 5f))
+        assertEquals(Grip.BOTTOM_RIGHT, rect.gripAt(112f, 61f, pad = 8f, reach = 5f))
+        assertEquals(Grip.MOVE, rect.gripAt(50f, 25f, pad = 8f, reach = 5f))
+        assertNull(rect.gripAt(300f, 25f, pad = 8f, reach = 5f))
+    }
+
+    @Test
+    fun `moving shifts every point`() {
+        val arrow = drawing(DrawKind.ARROW, 0f, 0f, 10f, 20f)
+        assertEquals(listOf(5f, -3f, 15f, 17f), arrow.dragged(Grip.MOVE, 5f, -3f, 1f).pts)
+    }
+
+    @Test
+    fun `a corner scales about the opposite corner`() {
+        val pen = drawing(DrawKind.PEN, 0f, 0f, 50f, 25f, 100f, 50f)
+        // Bottom-right dragged out to (200, 150): twice as wide, three times as tall.
+        val bigger = pen.dragged(Grip.BOTTOM_RIGHT, 100f, 100f, 1f)
+        assertEquals(listOf(0f, 0f, 100f, 75f, 200f, 150f), bigger.pts)
+        // Top-left dragged in by (50, 25): the bottom-right corner stays put.
+        val smaller = pen.dragged(Grip.TOP_LEFT, 50f, 25f, 1f)
+        assertEquals(listOf(50f, 25f, 75f, 37.5f, 100f, 50f), smaller.pts)
+        assertEquals(4f, smaller.width)
+    }
+
+    @Test
+    fun `a resize cannot squash a shape below the minimum, and can mirror it`() {
+        val rect = drawing(DrawKind.RECT, 0f, 0f, 100f, 100f)
+        val squashed = rect.dragged(Grip.BOTTOM_RIGHT, -100f, 0f, minSize = 10f)
+        assertEquals(10f, squashed.bounds()!!.width, 0.001f)
+        val mirrored = rect.dragged(Grip.BOTTOM_RIGHT, -150f, 0f, minSize = 10f)
+        assertEquals(DrawingBounds(-50f, 0f, 0f, 100f), mirrored.bounds())
+    }
+
+    @Test
+    fun `a level arrow stretches along its length and is not stretched across it`() {
+        val arrow = drawing(DrawKind.ARROW, 0f, 10f, 100f, 10f)
+        assertEquals(listOf(0f, 10f, 150f, 10f), arrow.dragged(Grip.BOTTOM_RIGHT, 50f, 40f, 1f).pts)
+    }
 }
